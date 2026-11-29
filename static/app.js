@@ -3894,7 +3894,6 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
           if (selectedBroker === button.dataset.broker) return;
           selectedBroker = button.dataset.broker;
           resetHoldingsView();
-          selectedPeriod = defaultPeriodForSelection();
           updatePeriodButtons();
           container.querySelectorAll("button").forEach(item => item.classList.toggle("active", item === button));
           load(false, `Filtering ${selectorButtonLabel(button)}`);

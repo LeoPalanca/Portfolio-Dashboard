@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.2 — 2026-11-29
+
+- **Broker filter works again.** Clicking a broker chip did nothing: the click handler still called a helper removed in 0.6.6, so it stored the new broker, then failed before redrawing, and every later click on that chip was ignored as already selected. The chip now filters the dashboard and keeps the chosen window, as switching person does. A new test scans the page scripts for calls to functions that are not defined.
+
 ## 0.22.1 — 2026-11-27
 
 - **Smoother value and return lines.** Charts drew a straight segment through every day, so a long period looked jagged. Value, profit and return lines are now drawn through at most one point every two pixels, chosen so each stretch keeps its peaks and troughs, and joined with a monotone curve that never overshoots the data: a smoothed line never shows a value the portfolio did not reach. Contribution lines stay as steps, since their jumps are real, and hover readings still use every day.
