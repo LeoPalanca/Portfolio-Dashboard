@@ -2474,7 +2474,8 @@ body.dashboard-redrawing .dashboard-refresh-overlay {
   color: var(--text-muted);
   font-size: var(--text-xs);
 }
-.settings-number-control input {
+.settings-number-control input,
+.settings-number-control select {
   width: 72px;
   min-height: 32px;
   padding: var(--space-1) var(--space-2);
@@ -2484,8 +2485,10 @@ body.dashboard-redrawing .dashboard-refresh-overlay {
   border-radius: var(--radius-sm);
   font: inherit;
 }
-.settings-date .settings-number-control input { width: 132px; }
-.settings-number-control input:focus-visible {
+.settings-date .settings-number-control input,
+.settings-language .settings-number-control select { width: 132px; }
+.settings-number-control input:focus-visible,
+.settings-number-control select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

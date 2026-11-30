@@ -36,8 +36,10 @@ class FrontendAssetTest(unittest.TestCase):
         self.assertIn('href="/static/app.css', html)
         self.assertIn('src="/static/app.js', html)
         self.assertNotIn("<style>", html)
-        # Theme boot, config island, and the two external UI modules.
-        self.assertEqual(html.count("<script"), 4)
+        # Theme boot, the translation catalog and translator, config island, and the two external UI modules.
+        self.assertEqual(html.count("<script"), 6)
+        self.assertIn('src="/static/i18n/it.js', html)
+        self.assertIn('src="/static/i18n.js', html)
         self.assertIn('src="/static/personal-ledger.js', html)
         self.assertIn('id="app-config"', html)
         self.assertIn('localStorage.getItem("theme")', html)

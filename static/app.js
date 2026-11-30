@@ -334,7 +334,15 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
     const importSubmit = document.getElementById("import-submit");
     const importLatest = document.getElementById("import-latest");
     const importLatestList = document.getElementById("import-latest-list");
-    const importDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+    // Numbers and dates follow the language chosen in Settings (static/i18n.js).
+    const LOCALE = (window.I18N && window.I18N.locale) || "en-IE";
+    // A sentence assembled around values (which may hold HTML) is translated whole,
+    // before the values go in: pieces of it would not match the catalog.
+    const tf = (template, ...values) => (window.I18N && window.I18N.format
+      ? window.I18N.format(template, values)
+      : template.replace(/\{(\d+)\}/g, (_whole, index) => values[index] ?? ""));
+    const tr = text => (window.I18N ? window.I18N.t(text) : text);
+    const importDateFormatter = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" });
     let importHistoryRequestId = 0;
     const CUSTOM_PERIOD_START_KEY = "customPeriodStart";
     const SELECTED_PERIOD_KEY = "selectedPeriod";
@@ -675,10 +683,10 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       ["proceeds", "Proceeds", "series-proceeds"],
       ["realized_pl", "Realized P/L", "series-realized"]
     ];
-    const euro = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
-    const euroWhole = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
-    const num = new Intl.NumberFormat("en-IE", { maximumFractionDigits: 4 });
-    const pct = new Intl.NumberFormat("en-IE", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+    const euro = new Intl.NumberFormat(LOCALE, { useGrouping: "always", style: "currency", currency: "EUR" });
+    const euroWhole = new Intl.NumberFormat(LOCALE, { useGrouping: "always", style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+    const num = new Intl.NumberFormat(LOCALE, { useGrouping: "always", maximumFractionDigits: 4 });
+    const pct = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 
     function money(value) {
       if (value === null || value === undefined || Number.isNaN(Number(value))) return "-";
@@ -833,21 +841,27 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
         // With fewer than two valuation points in the window the figure is the simple
         // return since the first trade: say so instead of naming the window.
         const sinceStart = t.return_basis === "since_start";
-        const lead = sinceStart ? "Since the first trade" : opening;
-        const basis = sinceStart ? "on net contributions" : "time-weighted";
-        parts.push(`${escapeHtml(lead)}, investments ${value >= 0 ? "gained" : "lost"} <span class="${signedClass(value)}">${pct.format(Math.abs(value))}%</span> ${basis}`);
+        const lead = escapeHtml(tr(sinceStart ? "Since the first trade" : opening));
+        const figure = `<span class="${signedClass(value)}">${pct.format(Math.abs(value))}%</span>`;
+        parts.push(sinceStart
+          ? (value >= 0 ? tf("{0}, investments gained {1} on net contributions", lead, figure) : tf("{0}, investments lost {1} on net contributions", lead, figure))
+          : (value >= 0 ? tf("{0}, investments gained {1} time-weighted", lead, figure) : tf("{0}, investments lost {1} time-weighted", lead, figure)));
       }
       let sentence = parts.length ? `${parts.join(", ")}.` : "";
       if (ledeEquityGap !== null && ledeEquityGap !== undefined && Number.isFinite(Number(ledeEquityGap))) {
         const gap = Number(ledeEquityGap);
-        sentence += Math.abs(gap) < 0.05
-          ? " Equities kept level with MSCI World."
-          : ` Equities ran ${pct.format(Math.abs(gap))} points ${gap > 0 ? "ahead of" : "behind"} MSCI World.`;
+        const points = pct.format(Math.abs(gap));
+        sentence += ` ${Math.abs(gap) < 0.05 ? tf("Equities kept level with MSCI World.")
+          : gap > 0 ? tf("Equities ran {0} points ahead of MSCI World.", points) : tf("Equities ran {0} points behind MSCI World.", points)}`;
       }
       if (Number.isFinite(Number(t.unrealized_pl)) && Number.isFinite(Number(t.open_cost_basis))) {
         const gain = Number(t.unrealized_pl);
         // Unlike the return above, this is not limited to the window.
-        sentence += ` Holdings open today cost ${moneyWhole(t.open_cost_basis)} and carry an unrealized ${gain >= 0 ? "gain" : "loss"} of <span class="${signedClass(gain)}">${moneyWhole(Math.abs(gain))}</span> since purchase.`;
+        const cost = moneyWhole(t.open_cost_basis);
+        const amount = `<span class="${signedClass(gain)}">${moneyWhole(Math.abs(gain))}</span>`;
+        sentence += ` ${gain >= 0
+          ? tf("Holdings open today cost {0} and carry an unrealized gain of {1} since purchase.", cost, amount)
+          : tf("Holdings open today cost {0} and carry an unrealized loss of {1} since purchase.", cost, amount)}`;
       }
       document.getElementById("lede-figure").textContent = moneyWhole(t.market_value);
       document.getElementById("lede-text").innerHTML = sentence.trim();
@@ -938,7 +952,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
         + `<path class="lede-line invested" d="${joined(runs("invested", yValue, false))}"/>`
         + `<path class="lede-line value" d="${valueLine}"/>`
         + returnShapes;
-      const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+      const day = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric" });
       ledePlot = {
         rows, x, yValue, yReturn, day,
         range: `${day.format(new Date(rows[0].time))} to ${day.format(new Date(rows[rows.length - 1].time))}`
@@ -1138,7 +1152,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       if (selectedPeriod === "1y") return "Last 1 year";
       if (selectedPeriod === "custom") {
         const start = new Date(`${customPeriodStart()}T00:00:00`);
-        return `Since ${new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(start)}`;
+        return `Since ${new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric" }).format(start)}`;
       }
       return "All time";
     }
@@ -1146,7 +1160,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const label = document.getElementById("custom-period-label");
       const button = document.querySelector('#periods button[data-period="custom"]');
       const start = new Date(`${customPeriodStart()}T00:00:00`);
-      const compact = new Intl.DateTimeFormat(undefined, { month: "short", year: "2-digit" }).format(start);
+      const compact = new Intl.DateTimeFormat(LOCALE, { month: "short", year: "2-digit" }).format(start);
       if (label) label.textContent = compact;
       if (button) button.title = selectedWindowLabel();
     }
@@ -1336,7 +1350,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       return [...new Set(ticks)];
     }
     function formatShortDate(value) {
-      return new Date(value).toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
+      return new Date(value).toLocaleDateString(LOCALE, { month: "short", year: "2-digit" });
     }
     /* Compute nice Y-axis bounds: auto-scale to data with 5% padding */
     function niceYRange(rawMin, rawMax, forceZero) {
@@ -1423,7 +1437,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
           const diff = currContrib - prevContrib;
           if (Math.abs(diff) > 0.01) {
             const flowAmt = Math.abs(diff);
-            const formattedAmt = flowAmt.toLocaleString("it-IT", {minimumFractionDigits: 0, maximumFractionDigits: 2});
+            const formattedAmt = flowAmt.toLocaleString(LOCALE, {minimumFractionDigits: 0, maximumFractionDigits: 2});
             if (useTotal) {
               flowText = diff > 0 
                 ? `  ·  [Inflow: +€${formattedAmt}]` 
@@ -1513,7 +1527,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
             // Scale opacity from 0.25 to 0.75
             const opacity = (0.25 + ratio * 0.5).toFixed(2);
             const flowClass = diff > 0 ? "is-inflow" : "is-outflow";
-            const flowAmtStr = Math.abs(diff).toLocaleString("it-IT", {minimumFractionDigits: 0, maximumFractionDigits: 2});
+            const flowAmtStr = Math.abs(diff).toLocaleString(LOCALE, {minimumFractionDigits: 0, maximumFractionDigits: 2});
             let tooltipText = "";
             if (useTotal) {
               tooltipText = diff > 0 
@@ -2005,7 +2019,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
     function holdingDetailHtml(p) {
       const trades = p.trades || [];
       const dated = trades.map(trade => trade.date).sort();
-      const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+      const day = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric" });
       const facts = [];
       if (Number(p.bought_quantity) > 0) {
         facts.push(["Bought", `${num.format(p.bought_quantity)} for ${money(p.bought_eur)}`]);
@@ -2023,7 +2037,12 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
         // Days with shares in hand, not the span from first to last trade: a holding
         // sold out and bought again later skips the stretch in between.
         const held = Number(p.held_days);
-        if (Number.isFinite(held)) facts.push(["Held", `${num.format(held)} ${held === 1 ? "day" : "days"}${p.is_open ? " so far" : ""}`]);
+        if (Number.isFinite(held)) {
+          const days = num.format(held);
+          facts.push(["Held", p.is_open
+            ? (held === 1 ? tf("{0} day so far", days) : tf("{0} days so far", days))
+            : (held === 1 ? tf("{0} day", days) : tf("{0} days", days))]);
+        }
         const first = day.format(new Date(dated[0])), last = day.format(new Date(dated[dated.length - 1]));
         facts.push([trades.length === 1 ? "Trade" : `${trades.length} trades`, first === last ? first : `${first} to ${last}`]);
       }
@@ -2105,7 +2124,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
         const expanded = detailed && expandedHoldings.has(key);
         const detailId = `holding-detail-${index}`;
         const toggle = detailed
-          ? `<button type="button" class="holding-toggle" aria-expanded="${expanded}" aria-controls="${detailId}" aria-label="Trades of ${assetName}"><span class="holding-chevron" aria-hidden="true"></span></button>`
+          ? `<button type="button" class="holding-toggle" aria-expanded="${expanded}" aria-controls="${detailId}" aria-label="${tf("Trades of {0}", assetName)}"><span class="holding-chevron" aria-hidden="true"></span></button>`
           : "";
         return `
           <tr${detailed ? ` class="holding-row${expanded ? " is-expanded" : ""}" data-holding="${escapeHtml(key)}" data-detail="${detailId}"` : ""}>
@@ -2595,7 +2614,8 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const person = selectedPerson.charAt(0).toUpperCase() + selectedPerson.slice(1);
       const broker = selectedBroker === "all" ? "all brokers" : selectedBroker;
       const live = selectedLiveMode === "live" ? "live assets only" : "all assets";
-      summary.textContent = `${person} | ${selectedWindowLabel()} | ${broker} | ${selectedBerkshireMode === "lookthrough" ? "BRK 13F" : "BRK stock"} | ${selectedProxyMode === "on" ? "proxy gaps" : "official only"} | ${live}`;
+      summary.textContent = [person, selectedWindowLabel(), broker, selectedBerkshireMode === "lookthrough" ? "BRK 13F" : "BRK stock",
+        selectedProxyMode === "on" ? "proxy gaps" : "official only", live].map(tr).join(" | ");
     }
     function exportDashboard() {
       const formatEl = document.getElementById("export-format");
@@ -3243,7 +3263,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
     function accountMoney(value, currency) {
       if (!currency || currency === "EUR" || value === null || value === undefined || Number.isNaN(Number(value))) return money(value);
       try {
-        return new Intl.NumberFormat("en-IE", { style: "currency", currency }).format(Number(value));
+        return new Intl.NumberFormat(LOCALE, { style: "currency", currency }).format(Number(value));
       } catch (_error) {
         return `${Number(value).toFixed(2)} ${escapeHtml(currency)}`;
       }
@@ -4630,7 +4650,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const mystyleFee = parseFloat(document.getElementById("input-mystyle-fee").value) / 100.0;
       const etfFee = parseFloat(document.getElementById("input-etf-fee").value) / 100.0;
       
-      document.getElementById("lbl-start-cap").textContent = "€" + cap.toLocaleString("it-IT");
+      document.getElementById("lbl-start-cap").textContent = "€" + cap.toLocaleString(LOCALE);
       document.getElementById("lbl-horizon").textContent = years + " years";
       document.getElementById("lbl-gross-ret").textContent = (gross * 100).toFixed(1) + "%";
       document.getElementById("lbl-mystyle-fee").textContent = (mystyleFee * 100).toFixed(2) + "%";
@@ -4646,9 +4666,9 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const etfProj = cap * Math.pow(1 + etfNet, years);
       const lost = etfProj - mystyleProj;
       
-      document.getElementById("val-proj-mystyle").textContent = "€" + Math.round(mystyleProj).toLocaleString("it-IT");
-      document.getElementById("val-proj-etf").textContent = "€" + Math.round(etfProj).toLocaleString("it-IT");
-      document.getElementById("val-lost-fees").textContent = "€" + Math.round(lost).toLocaleString("it-IT");
+      document.getElementById("val-proj-mystyle").textContent = "€" + Math.round(mystyleProj).toLocaleString(LOCALE);
+      document.getElementById("val-proj-etf").textContent = "€" + Math.round(etfProj).toLocaleString(LOCALE);
+      document.getElementById("val-lost-fees").textContent = "€" + Math.round(lost).toLocaleString(LOCALE);
       
       const pct = etfProj > 0 ? (mystyleProj / etfProj * 100) : 0;
       document.getElementById("bar-pct-mystyle").textContent = pct.toFixed(1) + "%";
