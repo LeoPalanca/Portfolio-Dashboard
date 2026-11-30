@@ -210,7 +210,7 @@ NEWS_CACHE = SETTINGS.cache_path("news.json")
 # One entry is kept per portfolio/filter combination; stale ones are dropped on save.
 NEWS_CACHE_KEEP_SECONDS = 7 * 24 * 3600
 DASHBOARD_CACHE_DIR = SETTINGS.cache_dir / "dashboard-payloads"
-DASHBOARD_CACHE_FORMAT_VERSION = 10
+DASHBOARD_CACHE_FORMAT_VERSION = 11
 # ledger-6: Intesa own-account transfers are kept (as transfers and top-ups) instead of
 # dropped, so the account's movements add up to its statement balances and top-ups
 # elsewhere can be matched to the transfer that funded them.
@@ -6048,6 +6048,10 @@ def summarize_trades(
     cost_basis: dict[str, Decimal] = {}
     realized_by_asset: dict[str, Decimal] = {}
     realized_cost_by_asset: dict[str, Decimal] = {}
+    # What was bought and sold over the position's life, and each trade, for the
+    # holdings table's detail row (average buy and sell price, the trade list).
+    flows_by_asset: dict[str, dict[str, Decimal]] = {}
+    trades_by_asset: dict[str, list[dict[str, Any]]] = {}
     position_names: dict[str, str] = {}
     position_isins: dict[str, str] = {}
     realized_pl = ZERO
@@ -6073,21 +6077,39 @@ def summarize_trades(
         cost_basis.setdefault(asset, ZERO)
         realized_by_asset.setdefault(asset, ZERO)
         realized_cost_by_asset.setdefault(asset, ZERO)
+        flows = flows_by_asset.setdefault(asset, dict.fromkeys(("bought_quantity", "bought", "sold_quantity", "sold"), ZERO))
         amount, approximate = trade_cash_amount(trade)
         if approximate:
             approximate_cost_basis += amount
 
         fees += trade.fees
         taxes += trade.tax
+        corporate = trade.source in CORPORATE_ACTION_SOURCES
+        trade_row: dict[str, Any] = {
+            "date": trade.date.isoformat(),
+            "broker": trade.broker,
+            "side": "corporate" if corporate else "buy" if trade.quantity_diff >= ZERO else "sell",
+            "quantity": decimal_to_float(abs(trade.quantity_diff)),
+            "price": decimal_to_float(trade.price) if trade.price else None,
+            "price_currency": normalize_currency_code(trade.currency_hint or trade.cash_currency),
+            "amount_eur": money(amount),
+            "fees_eur": money(convert_cash_to_eur(trade.fees, trade.cash_currency, trade.date)[0]) if trade.fees else 0.0,
+        }
+        trades_by_asset.setdefault(asset, []).append(trade_row)
 
         if trade.quantity_diff >= ZERO:
             invested += amount
             quantities[asset] += trade.quantity_diff
             cost_basis[asset] += amount
+            # Shares a split hands out count as bought at no cost, so the average
+            # buy price is per share as held after the split.
+            flows["bought_quantity"] += trade.quantity_diff
+            flows["bought"] += amount
         elif is_quantity_only_event(trade, quantities[asset], corporate_inflows):
             # Reverse splits and quantity corrections change the share count only;
             # the money paid for the position is still invested in it.
             quantities[asset] += trade.quantity_diff
+            flows["bought_quantity"] = max(ZERO, flows["bought_quantity"] + trade.quantity_diff)
         else:
             sell_quantity = abs(trade.quantity_diff)
             previous_quantity = quantities[asset]
@@ -6105,6 +6127,9 @@ def summarize_trades(
             realized_pl += realized_delta
             realized_by_asset[asset] += realized_delta
             realized_cost_by_asset[asset] += removed_cost
+            flows["sold_quantity"] += sell_quantity
+            flows["sold"] += realized_delta + removed_cost
+            trade_row["realized_pl_eur"] = money(realized_delta)
 
         series.append(
             {
@@ -6135,6 +6160,13 @@ def summarize_trades(
                 "is_open": quantity > ZERO,
                 "realized_pl_eur": money(realized_value),
                 "realized_pl_pct": float((realized_value / realized_cost * Decimal("100")).quantize(Decimal("0.01"))) if realized_cost > ZERO else None,
+                # Before tax, as realised P/L: sold_eur - sold_cost_eur = realized_pl_eur.
+                "bought_quantity": decimal_to_float(flows_by_asset[asset]["bought_quantity"]),
+                "bought_eur": money(flows_by_asset[asset]["bought"]),
+                "sold_quantity": decimal_to_float(flows_by_asset[asset]["sold_quantity"]),
+                "sold_eur": money(flows_by_asset[asset]["sold"]),
+                "sold_cost_eur": money(realized_cost),
+                "trades": trades_by_asset.get(asset, []),
             }
         )
 

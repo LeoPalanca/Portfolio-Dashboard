@@ -3968,3 +3968,59 @@ h3 {
 #reconciliation-accounts button { margin: var(--space-1) 0; }
 .ledger-import { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .ledger-import input[type="file"] { font-size: var(--text-xs); }
+
+/* Holdings: a row opens to its trades, averages and realised result. */
+.holding-row { cursor: pointer; }
+.holding-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0 var(--space-1) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.holding-toggle:hover { color: var(--text-primary); }
+.holding-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.holding-chevron {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-fast) var(--ease);
+}
+.holding-row.is-expanded .holding-chevron { transform: rotate(45deg); }
+.closed-figure { color: var(--text-muted); }
+.holding-detail[hidden] { display: none; }
+.holding-detail > td,
+.holding-detail:hover > td {
+  padding: var(--space-3) var(--space-4) var(--space-4) var(--space-6);
+  background: var(--tint-faint);
+  text-align: left;
+  white-space: normal;
+}
+.holding-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3) var(--space-5);
+  margin: 0 0 var(--space-3);
+}
+.holding-facts dt { color: var(--text-muted); font-size: var(--text-xs); }
+.holding-facts dd { margin: 0; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.holding-trades { width: auto; min-width: 70%; font-size: var(--text-xs); }
+.holding-trades th { position: static; background: none; }
+.holding-trades th,
+.holding-trades td { padding: var(--space-1) var(--space-3); }
+.holding-trades tbody tr:hover td { background: none; }
+.holding-trades :is(th, td):nth-child(-n + 3) { text-align: left; }
+.holding-empty { margin: 0; color: var(--text-muted); font-size: var(--text-xs); }
+@media (prefers-reduced-motion: reduce) {
+  .holding-chevron { transition: none; }
+}
