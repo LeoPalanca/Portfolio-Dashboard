@@ -119,6 +119,9 @@ function lede(period, totalsIn) {
     escapeHtml: value => String(value),
     signedClass: value => (Number(value) > 0 ? 'positive' : Number(value) < 0 ? 'negative' : ''),
     selectedWindowLabel: () => 'Window',
+    // English: sentences come out as written (static/i18n.js translates them otherwise).
+    tf: (template, ...values) => template.replace(/\{(\d+)\}/g, (_whole, index) => values[index] ?? ''),
+    tr: text => text,
     document: { getElementById: element },
   };
   vm.createContext(context);
