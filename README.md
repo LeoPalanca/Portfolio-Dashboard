@@ -96,7 +96,8 @@ release itself:
    environment is restored before the restart.
 
 Private data, `config.toml` and caches are untracked and never touched. The
-helper logs to `self-update.log` in the cache directory. Set
+helper logs to `self-update.log` in the cache directory, and the restarted
+dashboard's output goes to `self-update-dashboard.log`. Set
 `PORTFOLIO_SELF_UPDATE=off` to keep the button disabled.
 
 An installation with the restricted host-side updater (`auto_update_enabled = true`)
