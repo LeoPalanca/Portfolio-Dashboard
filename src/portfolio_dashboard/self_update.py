@@ -158,12 +158,23 @@ def helper_command(plan: dict[str, Any]) -> list[str]:
     return [interpreter, str(Path(__file__).resolve()), json.dumps(plan)]
 
 
+def output_paths(log_path: Path) -> tuple[Path, Path]:
+    """Where the helper's stray output and the restarted dashboard's output go.
+
+    On Windows a handle passed to a child process writes at its own offset, not at
+    the end of the file, so a child sharing the helper's log overwrites the lines
+    the helper appends: each process gets its own file instead.
+    """
+
+    return log_path.with_suffix(".err"), log_path.with_name(f"{log_path.stem}-dashboard.log")
+
+
 def start_helper(plan: dict[str, Any], log_path: Path) -> None:
     """Start the helper outside this process, so it outlives the server and its launcher."""
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
     command = helper_command(plan)
-    with log_path.open("a", encoding="utf-8") as log:
+    with output_paths(log_path)[0].open("a", encoding="utf-8") as log:
         if os.name != "nt":
             subprocess.Popen(command, cwd=plan["project_dir"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                              start_new_session=True)
@@ -232,8 +243,8 @@ def finish(plan: dict[str, Any], runner: Runner = run, launch: Callable[..., Any
         status = {"state": "error", "error": f"Installing the dependencies failed ({detail[0][:200]}); the previous version was restored.",
                   "started_at": started_at}
     write_status(state_dir, status)
-    log_path = Path(plan["log"])
-    with log_path.open("a", encoding="utf-8") as log:
+    log_line(Path(plan["log"]), f"{status['state']}: {status.get('error') or status.get('message')} Restarting the dashboard.")
+    with output_paths(Path(plan["log"]))[1].open("w", encoding="utf-8") as log:
         (launch or _launch)(plan["restart"], cwd=project_dir, log=log)
     return status
 
@@ -256,12 +267,11 @@ def main(argv: Sequence[str]) -> int:
     log_line(log_path, f"self-update {plan['from'][:7]} -> {plan['to'][:7]}: waiting for the dashboard to exit")
     try:
         wait_for_exit(int(plan["pid"]))
-        status = finish(plan)
+        finish(plan)
     except Exception as exc:  # noqa: BLE001 - the helper has no one else to report to
         log_line(log_path, f"helper failed: {exc!r}")
         write_status(Path(plan["state_dir"]), {"state": "error", "error": f"The update helper failed: {exc}", "started_at": plan.get("started_at")})
         return 1
-    log_line(log_path, f"{status['state']}: {status.get('error') or status.get('message')}")
     return 0
 
 

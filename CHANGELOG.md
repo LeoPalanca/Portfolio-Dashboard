@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.1 — 2026-11-30
+
+- **The self-update log keeps its last line on Windows.** The dashboard the helper restarted wrote to the same log file. On Windows a handle passed to a child process writes at its own offset, not at the end of the file, so the dashboard's startup output overwrote the helper's closing "done" line. The restarted dashboard now writes to `self-update-dashboard.log`, and any stray helper output goes to `self-update.err`.
+
 ## 0.24.0 — 2026-11-30
 
 - **Install update works on desktop installations.** On a Git clone started with `run.py` or the Windows launcher, the button used to be disabled because there was no host-side updater. Now it installs the release itself:

@@ -144,7 +144,7 @@ class FinishTest(unittest.TestCase):
             uv.chmod(0o755)
             marker = root / "restarted"
             plan = {**self.plan(root), "uv": str(uv), "pid": 2**22 + 7,  # no such process
-                    "restart": [sys.executable, "-c", f"open({str(marker)!r}, 'w').write('ok')"]}
+                    "restart": [sys.executable, "-c", f"print('dashboard up'); open({str(marker)!r}, 'w').write('ok')"]}
             subprocess.run(self_update.helper_command(plan), check=True, timeout=60)
             for _ in range(100):
                 if marker.exists():
@@ -153,6 +153,8 @@ class FinishTest(unittest.TestCase):
             self.assertEqual(marker.read_text(encoding="utf-8"), "ok")
             self.assertEqual(json.loads((root / "update" / "status.json").read_text())["state"], "done")
             self.assertIn("done: Update installed.", (root / "self-update.log").read_text(encoding="utf-8"))
+            # The restarted dashboard writes to its own file, never over the helper's lines.
+            self.assertEqual((root / "self-update-dashboard.log").read_text(encoding="utf-8"), "dashboard up\n")
 
 
 class DesktopUpdateRouteTest(unittest.TestCase):
