@@ -4992,7 +4992,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
           ? `Update stopped: ${job.error || "check the updater log."}`
           : busy ? (job.message || "The dashboard will restart when installation finishes.")
             : data.can_install ? "Review the release notes, then install from GitHub. Your local data stays in place."
-              : "This installation has no automatic updater configured.";
+              : data.install_note || "This installation has no automatic updater configured.";
         if (busy && !updatePoll) updatePoll = window.setInterval(checkForDashboardUpdate, 5000);
         if (!busy && updatePoll) { window.clearInterval(updatePoll); updatePoll = null; }
       } catch (error) {

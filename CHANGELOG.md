@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.24.0 — 2026-11-30
+
+- **Install update works on desktop installations.** On a Git clone started with `run.py` or the Windows launcher, the button used to be disabled because there was no host-side updater. Now it installs the release itself:
+  1. It refuses, changing nothing, if the clone is on another branch, has edited files or has its own commits.
+  2. It fast-forwards the clone to GitHub `main`.
+  3. It exits, and a helper outside the server runs `uv sync --frozen` and starts the dashboard again with the same command.
+  4. If the dependencies fail to install, it goes back to the previous version before restarting.
+
+  The page reloads once the new version answers. Private data, the config file and caches are never touched. Installations with the host-side updater keep using it. `PORTFOLIO_SELF_UPDATE=off` turns the button off, and when it cannot be used the panel says why.
+
 ## 0.23.1 — 2026-11-30
 
 - **Days held count only days with shares in hand.** The holding detail took the span from the first to the last trade. A holding sold out and bought again years later therefore read as held the whole time. It now counts only the days the position was open, so far for an open one, and lists the number of trades with the dates of the first and last.

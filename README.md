@@ -81,10 +81,27 @@ For local background operation:
 ### Optional GitHub update control
 
 The top bar checks GitHub main for a newer semantic version and displays the
-new release notes. The check does not modify local files. The **Install update**
-button is disabled unless `auto_update_enabled = true` is configured and the
-restricted host-side updater is installed. Do not enable it on an exposed,
-unauthenticated web deployment; the app is intended to remain loopback-only.
+new release notes. The check does not modify local files.
+
+On a desktop installation, a Git clone of this repository started with
+`run.py` or the Windows launcher, the **Install update** button installs the
+release itself:
+
+1. It refuses, changing nothing, if the clone is on another branch, has edited
+   tracked files or has commits GitHub does not.
+2. It fast-forwards the clone to GitHub `main`.
+3. It exits. A helper started outside the server runs `uv sync --frozen` and
+   starts the dashboard again with the same command.
+4. If the sync fails, the clone goes back to the previous commit and that
+   environment is restored before the restart.
+
+Private data, `config.toml` and caches are untracked and never touched. The
+helper logs to `self-update.log` in the cache directory. Set
+`PORTFOLIO_SELF_UPDATE=off` to keep the button disabled.
+
+An installation with the restricted host-side updater (`auto_update_enabled = true`)
+uses that updater instead. Do not expose either on an unauthenticated web
+deployment; the app is intended to remain loopback-only.
 
 For the Pi systemd deployment, the updater uses a separate Git checkout at
 `/opt/portfolio-dashboard-source`. Commit any Pi-only code customizations on
