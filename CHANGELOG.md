@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.23.0 — 2026-11-30
+
+- **Every holding opens to its trades.** Click a row in Holdings, or its chevron, to see what was bought and sold over the holding's life:
+  - shares bought and their cost, and the average buy price with fees included;
+  - shares sold, the proceeds, the average sell price before tax and the realised P/L;
+  - fees paid and how long the holding was kept;
+  - the full trade list: date, broker, quantity, price, amount, fees, and the realised P/L of each sale.
+
+  Shares handed out by a split count as bought at no cost, so the average is per share as held after it.
+- **Closed holdings show what they were bought and sold at.** Their Price, Value and Cost cells used to be empty or €0. Now:
+  - Price shows the average buy price and the average sell price, in EUR a share;
+  - Value shows the proceeds and Cost shows the cost of the shares sold, so value minus cost reads as the realised P/L.
+
+  These figures are shown muted, since they are not today's market value.
+- Saved snapshots are rebuilt once after the update to include the trade lists.
+
 ## 0.22.3 — 2026-11-30
 
 - **Charts stop where nothing was held.** The value history has no point on days a portfolio held nothing, so a broker emptied for months was drawn as one line across the whole stretch, and since 0.22.1 as a long curve, inventing values and returns for days with no holdings. The value, contribution and return lines of the headline, value and return charts now stop at such a stretch and start again when something is bought, and each part closes its own shaded area. A stretch is recognised by a missing month end, since every month end with holdings has a point.

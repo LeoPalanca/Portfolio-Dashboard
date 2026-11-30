@@ -371,6 +371,8 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
     let selectedBroker = "all";
     let showAllHoldings = false;
     let showClosed = false;
+    // Holdings whose trade detail is open, by ISIN or name; kept while re-sorting.
+    const expandedHoldings = new Set();
     let activeMoversPeriod = null;
     let selectedDistributionSource = "";
     let loadRequestId = 0;
@@ -621,6 +623,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
     function resetHoldingsView() {
       showAllHoldings = false;
       showClosed = false;
+      expandedHoldings.clear();
     }
 
     function toggleVariationMode() {
@@ -1991,6 +1994,72 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       if (closedLabel) closedLabel.textContent = showClosed && closed.length ? "Hide closed" : "Closed";
       if (closedSub) closedSub.textContent = closed.length ? `${closed.length} exited` : "None";
     }
+    function holdingKey(position) {
+      return String(position.isin || position.asset || "");
+    }
+    function perShare(total, quantity) {
+      const amount = Number(total), shares = Number(quantity);
+      return shares > 0 && Number.isFinite(amount) ? amount / shares : null;
+    }
+    const TRADE_SIDES = { buy: "Buy", sell: "Sell", corporate: "Corporate action" };
+    function holdingDetailHtml(p) {
+      const trades = p.trades || [];
+      const dated = trades.map(trade => trade.date).sort();
+      const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+      const facts = [];
+      if (Number(p.bought_quantity) > 0) {
+        facts.push(["Bought", `${num.format(p.bought_quantity)} for ${money(p.bought_eur)}`]);
+        facts.push(["Average buy price", `${money(perShare(p.bought_eur, p.bought_quantity))} a share, fees included`]);
+      }
+      if (Number(p.sold_quantity) > 0) {
+        facts.push(["Sold", `${num.format(p.sold_quantity)} for ${money(p.sold_eur)}`]);
+        facts.push(["Average sell price", `${money(perShare(p.sold_eur, p.sold_quantity))} a share, before tax`]);
+        const realizedPct = p.realized_pl_pct === null || p.realized_pl_pct === undefined ? "" : ` (${percent(p.realized_pl_pct)})`;
+        facts.push(["Realized P/L", `<span class="${signedClass(p.realized_pl_eur)}">${money(p.realized_pl_eur)}${realizedPct}</span>`]);
+      }
+      const fees = trades.reduce((sum, trade) => sum + Number(trade.fees_eur || 0), 0);
+      if (fees > 0) facts.push(["Fees paid", money(fees)]);
+      if (dated.length) {
+        const first = new Date(dated[0]), last = p.is_open ? new Date() : new Date(dated[dated.length - 1]);
+        const days = Math.max(0, Math.round((last - first) / 86400000));
+        facts.push([p.is_open ? "Held since" : "Held", p.is_open
+          ? `${day.format(first)}, ${num.format(days)} days`
+          : `${day.format(first)} to ${day.format(last)}, ${num.format(days)} days`]);
+      }
+      const rows = trades.map(trade => `
+          <tr>
+            <td>${escapeHtml(day.format(new Date(trade.date)))}</td>
+            <td>${escapeHtml(trade.broker)}</td>
+            <td>${escapeHtml(TRADE_SIDES[trade.side] || trade.side)}</td>
+            <td>${num.format(trade.quantity)}</td>
+            <td>${trade.price ? `${num.format(trade.price)} ${escapeHtml(trade.price_currency)}` : "-"}</td>
+            <td>${money(trade.amount_eur)}</td>
+            <td>${trade.fees_eur ? money(trade.fees_eur) : "-"}</td>
+            <td class="${signedClass(trade.realized_pl_eur)}">${trade.realized_pl_eur === undefined ? "" : money(trade.realized_pl_eur)}</td>
+          </tr>`).join("");
+      return `
+        <dl class="holding-facts">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>
+        ${trades.length ? `<table class="holding-trades">
+          <thead><tr><th>Date</th><th>Broker</th><th>Trade</th><th>Qty</th><th>Price</th><th>Amount EUR</th><th>Fees EUR</th><th>Realized P/L</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>` : `<p class="holding-empty">No trades are recorded for this holding.</p>`}`;
+    }
+    function toggleHolding(row) {
+      const key = row.dataset.holding;
+      const detail = document.getElementById(row.dataset.detail);
+      if (!detail) return;
+      const open = !expandedHoldings.has(key);
+      if (open) expandedHoldings.add(key); else expandedHoldings.delete(key);
+      row.classList.toggle("is-expanded", open);
+      row.querySelector(".holding-toggle")?.setAttribute("aria-expanded", String(open));
+      detail.hidden = !open;
+    }
+    document.getElementById("positions")?.addEventListener("click", event => {
+      const row = event.target.closest("tr.holding-row");
+      // The asset info icon has its own popup; selecting text should not toggle.
+      if (!row || event.target.closest(".info-icon") || String(window.getSelection?.() || "")) return;
+      toggleHolding(row);
+    });
     function renderPositions(positions) {
       const open = positions.filter(p => p.is_open);
       const closed = positions.filter(p => !p.is_open);
@@ -2001,7 +2070,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       document.getElementById("holdings-count").textContent = `${openDisplayed.length}/${open.length} open shown${hiddenOpen ? ` · ${hiddenOpen} hidden` : ""}${showClosed && closed.length ? ` · ${closed.length} closed shown` : ""}`;
       updateHoldingsControls(open, closed, openDisplayed.length, focused.targetCount);
       const sortedDisplayed = sortedPositions(displayed);
-      document.getElementById("positions").innerHTML = sortedDisplayed.length ? sortedDisplayed.map(p => {
+      document.getElementById("positions").innerHTML = sortedDisplayed.length ? sortedDisplayed.map((p, index) => {
         const logoImg = assetLogoHtml(p.isin, p.symbol, 'style="width: 20px; height: 20px; border-radius: 50%; vertical-align: middle; margin-right: 8px; background: var(--tint-hover); flex-shrink: 0;"');
         const assetName = escapeHtml(p.asset);
 
@@ -2018,19 +2087,39 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
           `;
         }
 
+        // A closed holding has no price or value today: show what it was bought and
+        // sold at instead, so value minus cost reads as its realised P/L.
+        const sold = !p.is_open && Number(p.sold_quantity) > 0;
+        const avgBuy = perShare(p.bought_eur, p.bought_quantity), avgSell = perShare(p.sold_eur, p.sold_quantity);
+        const priceCell = p.price
+          ? `${num.format(p.price)} ${escapeHtml(p.price_currency)}`
+          : sold && avgBuy !== null && avgSell !== null
+            ? `<span class="closed-figure" title="Average buy price and average sell price, EUR a share">${money(avgBuy)} → ${money(avgSell)}</span>`
+            : "-";
+        const valueCell = sold ? `<span class="closed-figure" title="Sold for, before tax">${money(p.sold_eur)}</span>` : money(p.market_value_eur);
+        const costCell = sold ? `<span class="closed-figure" title="Cost of the shares sold">${money(p.sold_cost_eur)}</span>` : money(p.cost_basis_eur);
+        // Snapshots saved before trade details existed have no trade list: no toggle.
+        const detailed = Array.isArray(p.trades);
+        const key = holdingKey(p);
+        const expanded = detailed && expandedHoldings.has(key);
+        const detailId = `holding-detail-${index}`;
+        const toggle = detailed
+          ? `<button type="button" class="holding-toggle" aria-expanded="${expanded}" aria-controls="${detailId}" aria-label="Trades of ${assetName}"><span class="holding-chevron" aria-hidden="true"></span></button>`
+          : "";
         return `
-          <tr>
-            <td class="cell-flex">${logoImg}${assetNameHtml}${badgeHtml(p.asset_type)}</td>
+          <tr${detailed ? ` class="holding-row${expanded ? " is-expanded" : ""}" data-holding="${escapeHtml(key)}" data-detail="${detailId}"` : ""}>
+            <td class="cell-flex">${toggle}${logoImg}${assetNameHtml}${badgeHtml(p.asset_type)}</td>
             <td>${num.format(p.quantity)}</td>
             <td>${escapeHtml(p.isin || "")}</td>
             <td>${escapeHtml(p.symbol || "")}</td>
-            <td>${p.price ? `${num.format(p.price)} ${escapeHtml(p.price_currency)}` : "-"}</td>
-            <td>${money(p.market_value_eur)}</td>
-            <td>${money(p.cost_basis_eur)}</td>
+            <td>${priceCell}</td>
+            <td>${valueCell}</td>
+            <td>${costCell}</td>
             <td class="${signedClass(p.display_pl_eur)}">${money(p.display_pl_eur)}</td>
             <td class="${signedClass(p.display_pl_pct)}">${percent(p.display_pl_pct)}</td>
             <td><span class="status ${escapeHtml(p.pricing_status)}">${escapeHtml(p.pricing_status)}</span></td>
-          </tr>
+          </tr>${detailed ? `
+          <tr class="holding-detail" id="${detailId}"${expanded ? "" : " hidden"}><td colspan="10">${holdingDetailHtml(p)}</td></tr>` : ""}
         `;
       }).join("") : `<tr><td colspan="10" class="empty-state">No holdings available for this selection.</td></tr>`;
       updateSortHeaders();
