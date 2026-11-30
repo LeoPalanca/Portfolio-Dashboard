@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -37,6 +38,7 @@ from openpyxl import Workbook, load_workbook
 from werkzeug.utils import secure_filename
 
 from src.portfolio_dashboard import APP_VERSION, display_version
+from src.portfolio_dashboard import self_update
 from src.portfolio_dashboard.updates import github_release_status
 from src.portfolio_dashboard.domain.issues import (
     MISSING_FX_RATE,
@@ -272,6 +274,29 @@ def update_release_status() -> dict[str, Any]:
             _UPDATE_STATUS_CACHE["release"] = github_release_status(APP_VERSION)
             _UPDATE_STATUS_CACHE["fetched_at"] = time.time()
         return dict(_UPDATE_STATUS_CACHE["release"])
+
+
+def host_updater_configured() -> bool:
+    return SETTINGS.auto_update_enabled and (UPDATE_STATE_DIR / "deployed-head").exists()
+
+
+_SELF_UPDATE_AVAILABILITY: dict[str, Any] = {"value": None, "checked_at": 0.0}
+
+
+def desktop_update_availability() -> tuple[bool, str]:
+    """Whether a desktop clone can install releases itself; rechecked every five minutes."""
+
+    with _UPDATE_STATUS_LOCK:
+        if _SELF_UPDATE_AVAILABILITY["value"] is None or time.time() - _SELF_UPDATE_AVAILABILITY["checked_at"] > 300:
+            _SELF_UPDATE_AVAILABILITY["value"] = self_update.availability(SETTINGS.project_dir)
+            _SELF_UPDATE_AVAILABILITY["checked_at"] = time.time()
+        return _SELF_UPDATE_AVAILABILITY["value"]
+
+
+def exit_for_update() -> None:
+    """Leave once the response is sent; the update helper restarts the dashboard."""
+
+    threading.Timer(1.5, os._exit, args=(0,)).start()
 
 
 def update_job_status() -> dict[str, Any]:
@@ -11741,14 +11766,19 @@ def api_update_status():
         release = update_release_status()
     except (OSError, ValueError, KeyError) as exc:
         return jsonify({"error": f"Could not check GitHub for updates: {exc}", "job": update_job_status()}), 503
-    can_install = SETTINGS.auto_update_enabled and (UPDATE_STATE_DIR / "deployed-head").exists()
-    return jsonify({**release, "can_install": can_install, "job": update_job_status()})
+    note = ""
+    can_install = host_updater_configured()
+    if not can_install:
+        can_install, note = desktop_update_availability()
+    return jsonify({**release, "can_install": can_install, "install_note": note, "job": update_job_status()})
 
 
 @app.post("/api/update")
 def api_request_update():
-    if not SETTINGS.auto_update_enabled or not (UPDATE_STATE_DIR / "deployed-head").exists():
-        return jsonify({"error": "Automatic updates are not configured on this installation."}), 403
+    host = host_updater_configured()
+    desktop, note = (False, "") if host else desktop_update_availability()
+    if not host and not desktop:
+        return jsonify({"error": f"Automatic updates are not configured on this installation. {note}".strip()}), 403
     token = request.headers.get("X-Update-Token", "")
     if not secrets.compare_digest(token, _UPDATE_TOKEN):
         return jsonify({"error": "Update authorization failed. Reload the page and try again."}), 403
@@ -11761,8 +11791,13 @@ def api_request_update():
         return jsonify({"error": f"Could not verify the GitHub release: {exc}"}), 503
     if not release["available"]:
         return jsonify({"error": "This dashboard is already up to date."}), 409
-    if update_job_status().get("state") in {"queued", "running"} or (UPDATE_STATE_DIR / "request.json").exists():
+    job = update_job_status()
+    if host and (job.get("state") in {"queued", "running"} or (UPDATE_STATE_DIR / "request.json").exists()):
         return jsonify({"error": "An update is already in progress."}), 409
+    if not host:
+        if job.get("state") in {"queued", "running"} and not self_update.status_is_stale(job):
+            return jsonify({"error": "An update is already in progress."}), 409
+        return start_desktop_update(release["latest_version"])
     try:
         UPDATE_STATE_DIR.mkdir(parents=True, exist_ok=True)
         write_update_job_status({"state": "queued", "version": release["latest_version"]})
@@ -11772,6 +11807,41 @@ def api_request_update():
     except OSError as exc:
         return jsonify({"error": f"Could not queue the update: {exc}"}), 500
     return jsonify({"state": "queued", "latest_version": release["latest_version"]}), 202
+
+
+def start_desktop_update(version: str):
+    """Fast-forward this clone, hand over to the helper and exit; it restarts the dashboard."""
+
+    try:
+        moved = self_update.prepare(SETTINGS.project_dir)
+    except self_update.UpdateError as exc:
+        return jsonify({"error": str(exc)}), 409
+    except (OSError, subprocess.SubprocessError) as exc:
+        return jsonify({"error": f"Could not update from GitHub: {exc}"}), 500
+    started_at = datetime.now(timezone.utc).isoformat()
+    plan = {
+        **moved,
+        "version": version,
+        "started_at": started_at,
+        "pid": os.getpid(),
+        "project_dir": str(SETTINGS.project_dir),
+        "state_dir": str(UPDATE_STATE_DIR),
+        "uv": self_update.find_uv(SETTINGS.project_dir),
+        "log": str(SETTINGS.cache_path("self-update.log")),
+        # The same command that started this server, on this environment's interpreter.
+        "restart": [sys.executable, *getattr(sys, "orig_argv", sys.argv)[1:]],
+    }
+    try:
+        write_update_job_status({"state": "running", "version": version, "started_at": started_at,
+                                 "message": "Installing the update. The dashboard restarts in a moment."})
+        self_update.start_helper(plan, Path(plan["log"]))
+    except (OSError, subprocess.SubprocessError) as exc:
+        # Without a helper nothing would install the environment or restart: undo the merge.
+        self_update.run(["git", "reset", "--keep", moved["from"]], cwd=SETTINGS.project_dir)
+        write_update_job_status({"state": "error", "error": f"Could not start the installer: {exc}", "started_at": started_at})
+        return jsonify({"error": f"Could not start the installer: {exc}"}), 500
+    exit_for_update()
+    return jsonify({"state": "running", "latest_version": version}), 202
 
 
 @app.get("/")

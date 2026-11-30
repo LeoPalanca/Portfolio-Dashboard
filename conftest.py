@@ -23,3 +23,5 @@ os.environ["PORTFOLIO_CACHE_DIR"] = str(_ROOT / "cache")
 os.environ["PORTFOLIO_SCAN_DOWNLOADS"] = "false"
 # Listing lookups (OpenFIGI) reach the network; tests that need them enable them.
 os.environ["PORTFOLIO_VENUE_LOOKUP"] = "off"
+# The test checkout is a clone of the dashboard: a test must never update it from GitHub.
+os.environ["PORTFOLIO_SELF_UPDATE"] = "off"
