@@ -210,7 +210,7 @@ NEWS_CACHE = SETTINGS.cache_path("news.json")
 # One entry is kept per portfolio/filter combination; stale ones are dropped on save.
 NEWS_CACHE_KEEP_SECONDS = 7 * 24 * 3600
 DASHBOARD_CACHE_DIR = SETTINGS.cache_dir / "dashboard-payloads"
-DASHBOARD_CACHE_FORMAT_VERSION = 11
+DASHBOARD_CACHE_FORMAT_VERSION = 12
 # ledger-6: Intesa own-account transfers are kept (as transfers and top-ups) instead of
 # dropped, so the account's movements add up to its statement balances and top-ups
 # elsewhere can be matched to the transfer that funded them.
@@ -6032,6 +6032,9 @@ def convert_cash_to_eur(amount: Decimal, currency: str, target_date: date) -> tu
     return amount * Decimal(str(rate)), False
 
 
+HELD_QUANTITY_EPSILON = Decimal("0.00000001")
+
+
 def summarize_trades(
     trades: list[Trade],
     fineco_tax_estimates: Sequence[dict[str, Any]] | None = None,
@@ -6052,6 +6055,10 @@ def summarize_trades(
     # holdings table's detail row (average buy and sell price, the trade list).
     flows_by_asset: dict[str, dict[str, Decimal]] = {}
     trades_by_asset: dict[str, list[dict[str, Any]]] = {}
+    # Days with shares in hand: a position emptied and bought again later does not
+    # count the stretch in between.
+    held_since: dict[str, date] = {}
+    held_days: dict[str, int] = {}
     position_names: dict[str, str] = {}
     position_isins: dict[str, str] = {}
     realized_pl = ZERO
@@ -6078,6 +6085,7 @@ def summarize_trades(
         realized_by_asset.setdefault(asset, ZERO)
         realized_cost_by_asset.setdefault(asset, ZERO)
         flows = flows_by_asset.setdefault(asset, dict.fromkeys(("bought_quantity", "bought", "sold_quantity", "sold"), ZERO))
+        held_before = quantities[asset] > HELD_QUANTITY_EPSILON
         amount, approximate = trade_cash_amount(trade)
         if approximate:
             approximate_cost_basis += amount
@@ -6131,6 +6139,12 @@ def summarize_trades(
             flows["sold"] += realized_delta + removed_cost
             trade_row["realized_pl_eur"] = money(realized_delta)
 
+        held_after = quantities[asset] > HELD_QUANTITY_EPSILON
+        if held_after and not held_before:
+            held_since[asset] = trade.date
+        elif held_before and not held_after and asset in held_since:
+            held_days[asset] = held_days.get(asset, 0) + (trade.date - held_since.pop(asset)).days
+
         series.append(
             {
                 "date": trade.date.isoformat(),
@@ -6166,6 +6180,7 @@ def summarize_trades(
                 "sold_quantity": decimal_to_float(flows_by_asset[asset]["sold_quantity"]),
                 "sold_eur": money(flows_by_asset[asset]["sold"]),
                 "sold_cost_eur": money(realized_cost),
+                "held_days": held_days.get(asset, 0) + ((date.today() - held_since[asset]).days if asset in held_since else 0),
                 "trades": trades_by_asset.get(asset, []),
             }
         )

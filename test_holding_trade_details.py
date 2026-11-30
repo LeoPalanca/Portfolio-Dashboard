@@ -45,6 +45,15 @@ class HoldingTradeDetailsTest(unittest.TestCase):
         )
         self.assertNotIn("realized_pl_eur", closed["trades"][0])
 
+    def test_days_held_skip_the_time_with_no_shares(self) -> None:
+        reopened = position([
+            trade(date(2021, 3, 1), "1", "-10", price="10"),
+            trade(date(2021, 3, 11), "-1", "11", price="11"),
+            trade(date(2022, 3, 1), "2", "-20", price="10"),
+            trade(date(2022, 3, 21), "-2", "24", price="12"),
+        ])
+        self.assertEqual(reopened["held_days"], 30)
+
     def test_a_partial_sale_leaves_the_rest_open(self) -> None:
         held = position([trade(date(2021, 3, 1), "4", "-40", price="10"), trade(date(2021, 6, 1), "-1", "13", price="13")])
         self.assertTrue(held["is_open"])
