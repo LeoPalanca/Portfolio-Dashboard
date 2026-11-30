@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.3 — 2026-11-30
+
+- **Charts stop where nothing was held.** The value history has no point on days a portfolio held nothing, so a broker emptied for months was drawn as one line across the whole stretch, and since 0.22.1 as a long curve, inventing values and returns for days with no holdings. The value, contribution and return lines of the headline, value and return charts now stop at such a stretch and start again when something is bought, and each part closes its own shaded area. A stretch is recognised by a missing month end, since every month end with holdings has a point.
+
 ## 0.22.2 — 2026-11-29
 
 - **Broker filter works again.** Clicking a broker chip did nothing: the click handler still called a helper removed in 0.6.6, so it stored the new broker, then failed before redrawing, and every later click on that chip was ignored as already selected. The chip now filters the dashboard and keeps the chosen window, as switching person does. A new test scans the page scripts for calls to functions that are not defined.

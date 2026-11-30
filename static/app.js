@@ -904,16 +904,22 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const x = time => ((time - start) / span) * width;
       const yValue = value => valueTop + (1 - (value - low) / amountRange) * (valueBottom - valueTop);
       const yReturn = value => returnTop + (1 - (value - returnLow) / returnRange) * (returnBottom - returnTop);
-      const path = (key, y, smooth = true) => linePath(
-        rows.map(row => (Number.isFinite(row[key]) ? { x: x(row.time), y: y(row[key]) } : null)), smooth
+      const breaks = emptyStretchBreaks(rows.map(row => row.time));
+      const runs = (key, y, smooth = true) => linePaths(
+        withBreaks(rows.map(row => (Number.isFinite(row[key]) ? { x: x(row.time), y: y(row[key]) } : null)), breaks), smooth
       );
-      const valueLine = path("value", yValue);
+      const joined = list => list.map(run => run.d).join("");
+      // Each run closes its own area, down to a baseline, so a gap stays empty.
+      const areaTo = (list, base) => list
+        .map(run => `${run.d}L${run.last.x.toFixed(1)},${base}L${run.first.x.toFixed(1)},${base}Z`).join("");
+      const valueRuns = runs("value", yValue);
+      const valueLine = joined(valueRuns);
       const zero = yReturn(0).toFixed(1);
       let returnShapes = "";
       if (returnsShown.length > 1) {
-        const returnLine = path("ret", yReturn);
-        const priced = rows.filter(row => Number.isFinite(row.ret));
-        const returnArea = `${returnLine}L${x(priced[priced.length - 1].time).toFixed(1)},${zero}L${x(priced[0].time).toFixed(1)},${zero}Z`;
+        const returnRuns = runs("ret", yReturn);
+        const returnLine = joined(returnRuns);
+        const returnArea = areaTo(returnRuns, zero);
         // Above zero reads as a gain and below as a loss, even when the line crosses.
         returnShapes = `<defs>
             <clipPath id="lede-clip-gain"><rect x="0" y="0" width="${width}" height="${zero}"/></clipPath>
@@ -925,8 +931,8 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
           <path class="lede-line return positive" clip-path="url(#lede-clip-gain)" d="${returnLine}"/>
           <path class="lede-line return negative" clip-path="url(#lede-clip-loss)" d="${returnLine}"/>`;
       }
-      svg.innerHTML = `<path class="lede-area value" d="${valueLine}L${width},${valueBottom}L0,${valueBottom}Z"/>`
-        + `<path class="lede-line invested" d="${path("invested", yValue, false)}"/>`
+      svg.innerHTML = `<path class="lede-area value" d="${areaTo(valueRuns, valueBottom)}"/>`
+        + `<path class="lede-line invested" d="${joined(runs("invested", yValue, false))}"/>`
         + `<path class="lede-line value" d="${valueLine}"/>`
         + returnShapes;
       const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -1267,7 +1273,9 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       }
       return d;
     }
-    function linePath(points, smooth) {
+    /* Each unbroken run of points (null = gap) as its own path, with its end points,
+       so a chart can close an area under each run separately. */
+    function linePaths(points, smooth) {
       const segments = [];
       let current = [];
       points.forEach(point => {
@@ -1277,18 +1285,43 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       });
       if (current.length) segments.push(current);
       return segments.map(segment => {
-        if (!smooth || segment.length < 3) return segment.map((point, i) => `${i ? "L" : "M"}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join("");
-        const span = segment[segment.length - 1].x - segment[0].x;
-        return monotoneCurve(downsampleLargestTriangle(segment, Math.max(3, Math.round(span / SMOOTH_PIXELS_PER_POINT))));
-      }).join("");
+        const first = segment[0], last = segment[segment.length - 1];
+        if (!smooth || segment.length < 3) {
+          return { d: segment.map((point, i) => `${i ? "L" : "M"}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(""), first, last };
+        }
+        const target = Math.max(3, Math.round((last.x - first.x) / SMOOTH_PIXELS_PER_POINT));
+        return { d: monotoneCurve(downsampleLargestTriangle(segment, target)), first, last };
+      });
+    }
+    function linePath(points, smooth) {
+      return linePaths(points, smooth).map(segment => segment.d).join("");
+    }
+    /* The value history has a point at every month end with something held and none
+       on days nothing was, so a month end missing between two points marks a stretch
+       with no holdings. Lines stop there rather than being drawn across it: there is
+       no value or return to show for those days. Takes UTC day timestamps; returns the
+       indices after which a stretch starts. */
+    function emptyStretchBreaks(times) {
+      const breaks = new Set();
+      for (let i = 0; i < times.length - 1; i++) {
+        const day = new Date(times[i]);
+        let monthEnd = Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 0);
+        if (monthEnd <= times[i]) monthEnd = Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 2, 0);
+        if (monthEnd < times[i + 1]) breaks.add(i);
+      }
+      return breaks;
+    }
+    function withBreaks(points, breaks) {
+      if (!breaks || !breaks.size) return points;
+      return points.flatMap((point, i) => (breaks.has(i) ? [point, null] : [point]));
     }
     /* chart-lines:end */
-    function pointPath(points, key, xScale, yScale, smooth = false) {
-      return linePath(points.map(p => (
+    function pointPath(points, key, xScale, yScale, smooth = false, breaks = null) {
+      return linePath(withBreaks(points.map(p => (
         p[key] === null || p[key] === undefined || !Number.isFinite(Number(p[key]))
           ? null
           : { x: xScale(p.date), y: yScale(Number(p[key])) }
-      )), smooth);
+      )), breaks), smooth);
     }
     function xTicks(series, count = 6) {
       if (series.length <= count) return series.map(p => p.date);
@@ -1413,7 +1446,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       });
       svg.appendChild(rect);
     }
-    function renderLineChart(svgId, series, defs, formatTick = null) {
+    function renderLineChart(svgId, series, defs, formatTick = null, { valueHistory = false } = {}) {
       const svg = document.getElementById(svgId);
       svg.innerHTML = "";
       if (!series.length) return;
@@ -1506,9 +1539,10 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       }
 
       /* Data lines */
+      const breaks = valueHistory ? emptyStretchBreaks(dates) : null;
       defs.forEach(([key, label, klass]) => {
         const smooth = !/contribution|invested/.test(`${key} ${klass}`);
-        svg.insertAdjacentHTML("beforeend", `<path class="series-line ${klass}" d="${pointPath(series, key, xScale, yScale, smooth)}"></path>`);
+        svg.insertAdjacentHTML("beforeend", `<path class="series-line ${klass}" d="${pointPath(series, key, xScale, yScale, smooth, breaks)}"></path>`);
       });
       /* X-axis ticks */
       xTicks(series, Math.min(8, Math.floor(w / 110))).forEach(date => {
@@ -1713,9 +1747,9 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const activeReturnDefs = returnDefs.filter(([key]) => returnVisibility[key]);
       const normalizedReturns = normalizeReturnSeries(filtered);
       renderLedeChart(filtered, normalizedReturns, valueDefs[0][0], valueDefs[1][0]);
-      renderLineChart("value-chart", filtered, valueDefs);
+      renderLineChart("value-chart", filtered, valueDefs, null, { valueHistory: true });
 
-      renderLineChart("return-chart", normalizedReturns, activeReturnDefs, value => `${value.toFixed(1)}%`);
+      renderLineChart("return-chart", normalizedReturns, activeReturnDefs, value => `${value.toFixed(1)}%`, { valueHistory: true });
 
       const equityComparable = normalizedReturns.length >= 2 && filtered.every(point =>
         point.msci_return_pct !== null && point.msci_return_pct !== undefined
