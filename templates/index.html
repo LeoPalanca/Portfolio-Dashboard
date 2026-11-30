@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Portfolio Dashboard</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}?v={{ app_version }}">
+  <script src="{{ url_for('static', filename='i18n/it.js') }}?v={{ app_version }}"></script>
+  <script src="{{ url_for('static', filename='i18n.js') }}?v={{ app_version }}"></script>
   <script>
     // Runs before first paint so a stored light theme never flashes dark.
     (function () {
@@ -74,6 +76,17 @@
           </svg>
         </button>
         <div id="settings-menu" class="settings-menu" role="dialog" aria-label="Dashboard settings" hidden>
+          <div class="settings-group">
+            <label class="settings-number settings-language" for="setting-language">
+              <span class="settings-number-title">Language</span>
+              <span class="settings-number-control">
+                <select id="setting-language" data-i18n-skip>
+                  <option value="en">English</option>
+                  <option value="it">Italiano</option>
+                </select>
+              </span>
+            </label>
+          </div>
           <div class="settings-group">
             <div class="settings-label" id="settings-theme-label">Theme</div>
             <div class="settings-segmented" role="radiogroup" aria-labelledby="settings-theme-label">

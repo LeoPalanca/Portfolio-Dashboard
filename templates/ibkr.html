@@ -6,6 +6,8 @@
   <meta name="ibkr-token" content="{{ token }}">
   <title>IBKR research · Portfolio Dashboard</title>
   <script>try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (_) {}</script>
+  <script src="{{ url_for('static', filename='i18n/it.js') }}?v={{ app_version }}"></script>
+  <script src="{{ url_for('static', filename='i18n.js') }}?v={{ app_version }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}?v={{ app_version }}">
   <script src="{{ url_for('static', filename='ibkr.js') }}?v={{ app_version }}" defer></script>
 </head>

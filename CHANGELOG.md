@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.25.0 — 2026-11-30
+
+- **The dashboard speaks Italian.** Settings has a Language choice: English or Italiano. It is kept on the device; without a choice the browser's language decides.
+  - **What is translated:** in Italian, everything the page shows: sections, tables, charts, sheets, the import window, the IBKR research page, and the messages from the server and from confirmations.
+  - **Numbers and dates** follow the language: 1.234,56 € and 30 nov 2026 in Italian.
+  - **What stays as it is:** asset names, merchants and other data, and the exported files, which stay in English for now.
+- **How it works:** the page is written in English and translated in the browser from a catalog (`static/i18n/it.js`) keyed by the English text, with patterns for text that has changing parts. It is translated as it loads and whenever a section redraws, and nothing shows in English first.
+  - `scripts/i18n_strings.py --missing it` lists any new English text the catalog lacks.
+  - A test fails until that text is translated, or listed as kept in English.
+
 ## 0.24.1 — 2026-11-30
 
 - **The self-update log keeps its last line on Windows.** The dashboard the helper restarted wrote to the same log file. On Windows a handle passed to a child process writes at its own offset, not at the end of the file, so the dashboard's startup output overwrote the helper's closing "done" line. The restarted dashboard now writes to `self-update-dashboard.log`, and any stray helper output goes to `self-update.err`.

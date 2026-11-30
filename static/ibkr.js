@@ -5,8 +5,10 @@ let pending = false, snapshot = null, activeFilter = 'all', lastReport = '';
 let volatilityRows = {};
 let pollTimer, lastEvidenceTimestamp = null, autoRefreshRequested = false;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
-const number = value => finite(value) ? value.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '—';
-const when = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'Unavailable';
+// Numbers and dates follow the language chosen in Settings (static/i18n.js).
+const LOCALE = (window.I18N && window.I18N.locale) || undefined;
+const number = value => finite(value) ? value.toLocaleString(LOCALE, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '—';
+const when = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString(LOCALE, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'Unavailable';
 const fits = row => finite(row.whole_shares_with_cash) && row.whole_shares_with_cash > 0;
 function el(tag, text, className) {
   const node = document.createElement(tag);
