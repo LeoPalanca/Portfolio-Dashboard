@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1 — 2026-11-30
+
+- **Days held count only days with shares in hand.** The holding detail took the span from the first to the last trade. A holding sold out and bought again years later therefore read as held the whole time. It now counts only the days the position was open, so far for an open one, and lists the number of trades with the dates of the first and last.
+
 ## 0.23.0 — 2026-11-30
 
 - **Every holding opens to its trades.** Click a row in Holdings, or its chevron, to see what was bought and sold over the holding's life:

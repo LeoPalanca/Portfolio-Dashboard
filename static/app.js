@@ -2020,11 +2020,12 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const fees = trades.reduce((sum, trade) => sum + Number(trade.fees_eur || 0), 0);
       if (fees > 0) facts.push(["Fees paid", money(fees)]);
       if (dated.length) {
-        const first = new Date(dated[0]), last = p.is_open ? new Date() : new Date(dated[dated.length - 1]);
-        const days = Math.max(0, Math.round((last - first) / 86400000));
-        facts.push([p.is_open ? "Held since" : "Held", p.is_open
-          ? `${day.format(first)}, ${num.format(days)} days`
-          : `${day.format(first)} to ${day.format(last)}, ${num.format(days)} days`]);
+        // Days with shares in hand, not the span from first to last trade: a holding
+        // sold out and bought again later skips the stretch in between.
+        const held = Number(p.held_days);
+        if (Number.isFinite(held)) facts.push(["Held", `${num.format(held)} ${held === 1 ? "day" : "days"}${p.is_open ? " so far" : ""}`]);
+        const first = day.format(new Date(dated[0])), last = day.format(new Date(dated[dated.length - 1]));
+        facts.push([trades.length === 1 ? "Trade" : `${trades.length} trades`, first === last ? first : `${first} to ${last}`]);
       }
       const rows = trades.map(trade => `
           <tr>
