@@ -23,7 +23,11 @@ financial records.
   look-through portfolio exposure.
 - Supports multiple locally configured portfolios; rankings appear only when more
   than one profile exists.
-- Exports dashboard tables to XLSX or PDF.
+- Exports every table to XLSX, and three PDF reports in English or Italian: the full report
+  (returns, risk, holdings, sales, exposure, income, costs, and a summary of income and expenses),
+  a report to share without anything about personal spending, and a tax summary per calendar
+  year (realised gains and losses, dividends, interest, costs, and holdings at the start and end
+  of the year).
 - Uses cache-first market data so routine loads do not wait for network refreshes.
 
 The current reporting currency is EUR. Instruments and transactions denominated in

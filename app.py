@@ -38,7 +38,7 @@ from openpyxl import Workbook, load_workbook
 from werkzeug.utils import secure_filename
 
 from src.portfolio_dashboard import APP_VERSION, display_version
-from src.portfolio_dashboard import self_update
+from src.portfolio_dashboard import pdf_report, self_update
 from src.portfolio_dashboard.updates import github_release_status
 from src.portfolio_dashboard.domain.issues import (
     MISSING_FX_RATE,
@@ -212,7 +212,7 @@ NEWS_CACHE = SETTINGS.cache_path("news.json")
 # One entry is kept per portfolio/filter combination; stale ones are dropped on save.
 NEWS_CACHE_KEEP_SECONDS = 7 * 24 * 3600
 DASHBOARD_CACHE_DIR = SETTINGS.cache_dir / "dashboard-payloads"
-DASHBOARD_CACHE_FORMAT_VERSION = 12
+DASHBOARD_CACHE_FORMAT_VERSION = 13
 # ledger-6: Intesa own-account transfers are kept (as transfers and top-ups) instead of
 # dropped, so the account's movements add up to its statement balances and top-ups
 # elsewhere can be matched to the transfer that funded them.
@@ -3974,6 +3974,7 @@ def family_dashboard_payload(
             "status": valuation["status"],
             "symbols": valuation.get("symbols", []),
         },
+        "year_end_holdings": valuation.get("year_end_holdings", []),
         "positions": priced["positions"],
         "distribution": distribution,
         "dividends": summarize_dividends(dividends) if dividends else empty_money_table(),
@@ -4550,13 +4551,13 @@ def flow_adjusted_growth(previous_value: float, current_value: float, flow: floa
     return 1 + (current_value - previous_value - flow) / capital
 
 
-def time_weighted_return_pct(
+def time_weighted_growth(
     points: list[dict[str, Any]], value_key: str, contribution_key: str, profit_key: str | None = None
-) -> float | None:
-    """Chain flow-adjusted growth across points, as the browser's value chart does.
+) -> list[float] | None:
+    """Cumulative flow-adjusted growth at each point (1.0 at the first), as the browser's value chart chains it.
 
     Contributions missing from a point are derived as value minus profit when a
-    profit key is given.
+    profit key is given. None when a point lacks a figure.
     """
 
     def contributions(entry: dict[str, Any]) -> float:
@@ -4565,6 +4566,7 @@ def time_weighted_return_pct(
         return float(entry[contribution_key])
 
     growth = 1.0
+    steps = [growth] if points else []
     for previous, current in pairwise(points):
         try:
             previous_value = float(previous[value_key])
@@ -4576,14 +4578,23 @@ def time_weighted_return_pct(
         current_priced = int(current.get("priced_positions") or 0)
         previous_holdings = previous_priced + int(previous.get("unpriced_positions") or 0)
         current_holdings = current_priced + int(current.get("unpriced_positions") or 0)
-        # A change in quote coverage (not in holdings) is not a return.
-        if previous_holdings == current_holdings and previous_priced != current_priced:
-            continue
         factor = flow_adjusted_growth(previous_value, current_value, flow)
-        if factor is None or not math.isfinite(factor) or factor < 0:
-            continue
-        growth *= factor
-    return (growth - 1) * 100
+        # A change in quote coverage (not in holdings) is not a return.
+        if not (previous_holdings == current_holdings and previous_priced != current_priced) and factor is not None and math.isfinite(factor) and factor >= 0:
+            growth *= factor
+        steps.append(growth)
+    return steps
+
+
+def time_weighted_return_pct(
+    points: list[dict[str, Any]], value_key: str, contribution_key: str, profit_key: str | None = None
+) -> float | None:
+    """Chain flow-adjusted growth across points, as the browser's value chart does."""
+
+    steps = time_weighted_growth(points, value_key, contribution_key, profit_key)
+    if steps is None:
+        return None
+    return ((steps[-1] if steps else 1.0) - 1) * 100
 
 
 def calculate_variations(series: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -6163,6 +6174,7 @@ def summarize_trades(
             flows["sold_quantity"] += sell_quantity
             flows["sold"] += realized_delta + removed_cost
             trade_row["realized_pl_eur"] = money(realized_delta)
+            trade_row["cost_eur"] = money(removed_cost)
 
         held_after = quantities[asset] > HELD_QUANTITY_EPSILON
         if held_after and not held_before:
@@ -7257,6 +7269,71 @@ def split_adjusted_trade_history(trades: list[Trade]) -> list[Trade]:
     return adjusted
 
 
+def year_end_holdings(
+    trades: list[Trade],
+    unit_value: Callable[[str, date], Decimal | None],
+    end: date,
+) -> list[dict[str, Any]]:
+    """What each broker held of each asset at the start and end of every calendar year.
+
+    For the tax summary: the quantity and EUR value on 31 December of the year before
+    and of the year (``end`` for the current one) and the days in the year with shares
+    in hand. ``unit_value`` gives one unit's EUR value on a day, or None without a quote.
+    The trades are the split-adjusted history, so quantities are in today's shares.
+    """
+    by_holding: dict[tuple[str, str], list[Trade]] = {}
+    names: dict[str, tuple[str, str]] = {}
+    for trade in sorted(trades, key=lambda item: item.date):
+        key = trade.isin or trade.asset
+        names.setdefault(key, (trade.asset, trade.isin))
+        by_holding.setdefault((trade.broker, key), []).append(trade)
+    if not by_holding:
+        return []
+
+    def held_on(history: list[Trade], day: date) -> Decimal:
+        return sum((trade.quantity_diff for trade in history if trade.date <= day), ZERO)
+
+    def value(key: str, quantity: Decimal, day: date) -> float | None:
+        if quantity <= HELD_QUANTITY_EPSILON:
+            return 0.0
+        unit = unit_value(key, day)
+        return money(unit * quantity) if unit is not None else None
+
+    rows: list[dict[str, Any]] = []
+    first_year = min(trade.date for history in by_holding.values() for trade in history).year
+    for year in range(first_year, end.year + 1):
+        opening, closing = date(year - 1, 12, 31), min(date(year, 12, 31), end)
+        for (broker, key), history in sorted(by_holding.items(), key=lambda item: (item[0][0], names[item[0][1]][0])):
+            if history[0].date > closing:
+                continue
+            start_quantity = held_on(history, opening)
+            end_quantity = held_on(history, closing)
+            days, quantity, cursor = 0, start_quantity, date(year, 1, 1)
+            for trade in [item for item in history if opening < item.date <= closing]:
+                if quantity > HELD_QUANTITY_EPSILON:
+                    days += (trade.date - cursor).days
+                quantity += trade.quantity_diff
+                cursor = trade.date
+            if quantity > HELD_QUANTITY_EPSILON:
+                days += (closing - cursor).days + 1
+            if not days and start_quantity <= HELD_QUANTITY_EPSILON and end_quantity <= HELD_QUANTITY_EPSILON:
+                continue
+            asset, isin = names[key]
+            rows.append({
+                "year": year,
+                "as_of": closing.isoformat(),
+                "broker": broker,
+                "asset": asset,
+                "isin": isin,
+                "start_quantity": decimal_to_float(max(start_quantity, ZERO)),
+                "start_value_eur": value(key, start_quantity, opening),
+                "end_quantity": decimal_to_float(max(end_quantity, ZERO)),
+                "end_value_eur": value(key, end_quantity, closing),
+                "days_held": days,
+            })
+    return rows
+
+
 def calculate_valuation_series(
     trades: list[Trade],
     mappings: dict[str, dict[str, str]],
@@ -7603,6 +7680,11 @@ def calculate_valuation_series(
         "status": "priced",
         "symbols": sorted({ref.get("symbol", "") for ref in refs.values() if ref.get("symbol")}),
         "variations": calculate_variations(series),
+        "year_end_holdings": year_end_holdings(
+            trades,
+            lambda key, day: statistics_unit_value_eur(key, day, refs, histories, fx_histories, live_prices, live_fx_prices),
+            end,
+        ),
         "_history_context": {
             "start": start,
             "end": end,
@@ -8545,6 +8627,7 @@ def _build_dashboard_payload(
             "status": valuation["status"],
             "symbols": valuation.get("symbols", []),
         },
+        "year_end_holdings": valuation.get("year_end_holdings", []),
         "positions": priced["positions"],
         "distribution": distribution,
         "dividends": dividend_summary,
@@ -9266,730 +9349,489 @@ def build_xlsx_export(tables: dict[str, list[list[Any]]]) -> io.BytesIO:
     return output
 
 
-def build_pdf_export(
-    tables: dict[str, list[list[Any]]],
-    title: str,
-    payload: dict[str, Any] | None = None,
-) -> io.BytesIO:
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.pdfgen import canvas
-    from reportlab.platypus import (
-        HRFlowable,
-        KeepTogether,
-        PageBreak,
-        Paragraph,
-        SimpleDocTemplate,
-        Spacer,
-        Table,
-        TableStyle,
-    )
+REPORT_KINDS = ("full", "share", "tax")
+REPORT_TOP_ITEMS = 9
 
-    class NumberedCanvas(canvas.Canvas):
-        """Two-pass canvas to dynamically compute and draw total page count, running header, and footer."""
 
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, **kwargs)
-            self._saved_page_states: list[dict[str, Any]] = []
+def report_points_between(series: list[dict[str, Any]], start: date | None, end: date | None) -> list[dict[str, Any]]:
+    """Valuation points from ``start`` to ``end``; the base is the point nearest ``start`` (31 December for a year)."""
 
-        def showPage(self) -> None:
-            self._saved_page_states.append(dict(self.__dict__))
-            self._startPage()
+    points = [row for row in series if end is None or date.fromisoformat(row["date"]) <= end]
+    if not points or start is None:
+        return points
+    days = [date.fromisoformat(row["date"]) for row in points]
+    first = next((index for index, day in enumerate(days) if day >= start), None)
+    if first is None:
+        return []
+    if first > 0 and start - days[first - 1] <= days[first] - start:
+        first -= 1
+    return points[first:]
 
-        def save(self) -> None:
-            num_pages = len(self._saved_page_states)
-            for state in self._saved_page_states:
-                self.__dict__.update(state)
-                self.draw_decorations(num_pages)
-                super().showPage()
-            super().save()
 
-        def draw_decorations(self, page_count: int) -> None:
-            self.saveState()
-            page_w, page_h = landscape(A4)
-            margin = 28
+def report_benchmark_delta(first: dict[str, Any], last: dict[str, Any], key: str) -> float | None:
+    """Change of a since-start benchmark return between two points, or None without a quote."""
 
-            # Running Header on pages > 1
-            if self._pageNumber > 1:
-                self.setFont("Helvetica-Bold", 7)
-                self.setFillColor(colors.HexColor("#2563EB"))
-                self.drawString(margin, page_h - 18, "PORTFOLIO DASHBOARD")
-
-                self.setFont("Helvetica", 7)
-                self.setFillColor(colors.HexColor("#64748B"))
-                self.drawString(margin + 110, page_h - 18, "•   Executive Portfolio Report")
-
-                self.drawRightString(page_w - margin, page_h - 18, date.today().strftime("%d %b %Y"))
-
-                # Hairline header rule
-                self.setStrokeColor(colors.HexColor("#E2E8F0"))
-                self.setLineWidth(0.5)
-                self.line(margin, page_h - 22, page_w - margin, page_h - 22)
-
-            # Running Footer on all pages
-            self.setFont("Helvetica", 7)
-            self.setFillColor(colors.HexColor("#64748B"))
-            self.drawString(margin, 14, "Generated locally by Portfolio Dashboard   •   Confidential Financial Report")
-
-            page_str = f"Page {self._pageNumber} of {page_count}"
-            self.drawRightString(page_w - margin, 14, page_str)
-
-            # Hairline footer rule
-            self.setStrokeColor(colors.HexColor("#E2E8F0"))
-            self.setLineWidth(0.5)
-            self.line(margin, 22, page_w - margin, 22)
-
-            self.restoreState()
-
-    output = io.BytesIO()
-    PAGE_W, PAGE_H = landscape(A4)
-    MARGIN = 28
-    PRINT_W = PAGE_W - 2 * MARGIN
-
-    doc = SimpleDocTemplate(
-        output,
-        pagesize=landscape(A4),
-        rightMargin=MARGIN,
-        leftMargin=MARGIN,
-        topMargin=26,
-        bottomMargin=26,
-    )
-
-    styles = getSampleStyleSheet()
-
-    # Brand Colors matching design-tokens.md
-    C_TEXT_DARK = colors.HexColor("#0F172A")    # slate-900
-    C_TEXT_BODY = colors.HexColor("#1E293B")    # slate-800
-    C_TEXT_MUTED = colors.HexColor("#64748B")   # slate-500
-    C_TEXT_SUBTLE = colors.HexColor("#94A3B8")  # slate-400
-    C_ACCENT = colors.HexColor("#2563EB")       # blue-600
-    C_POSITIVE = colors.HexColor("#047857")     # emerald-700
-    C_NEGATIVE = colors.HexColor("#DC2626")     # red-600
-    C_HDR_BG = colors.HexColor("#1E293B")       # slate-800
-    C_ZEBRA = colors.HexColor("#F8FAFC")        # slate-50
-    C_CARD_BG = colors.HexColor("#F8FAFC")      # slate-50
-    C_CARD_BORDER = colors.HexColor("#E2E8F0")  # slate-200
-    C_GRID = colors.HexColor("#E2E8F0")         # slate-200
-
-    # Typography hierarchy
-    s_brand = ParagraphStyle("RptBrand", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=C_ACCENT)
-    s_title = ParagraphStyle("RptTitle", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=15, leading=18, textColor=C_TEXT_DARK)
-    s_sub = ParagraphStyle("RptSub", parent=styles["BodyText"], fontName="Helvetica", fontSize=8, leading=10, textColor=C_TEXT_MUTED)
-    s_meta = ParagraphStyle("RptMeta", parent=styles["BodyText"], fontName="Helvetica", fontSize=7, leading=9, textColor=C_TEXT_MUTED, alignment=TA_RIGHT)
-    s_meta_bold = ParagraphStyle("RptMetaB", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=7, leading=9, textColor=C_TEXT_DARK, alignment=TA_RIGHT)
-
-    # KPI Card Styles
-    s_card_lbl = ParagraphStyle("CardLbl", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_TEXT_MUTED)
-    s_card_val = ParagraphStyle("CardVal", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=12.5, leading=14.5, textColor=C_TEXT_DARK)
-    s_card_val_pos = ParagraphStyle("CardValPos", parent=s_card_val, textColor=C_POSITIVE)
-    s_card_val_neg = ParagraphStyle("CardValNeg", parent=s_card_val, textColor=C_NEGATIVE)
-    s_card_sub = ParagraphStyle("CardSub", parent=styles["BodyText"], fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_SUBTLE)
-
-    # Scope/Filter pill styles
-    s_scope_lbl = ParagraphStyle("ScopeLbl", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=6, leading=7.5, textColor=C_TEXT_MUTED)
-    s_scope_val = ParagraphStyle("ScopeVal", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=7, leading=8.5, textColor=C_TEXT_BODY)
-
-    # Section Headers
-    s_sec_hdr = ParagraphStyle("SecHdr", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=10, leading=12, textColor=C_TEXT_DARK)
-    s_sec_desc = ParagraphStyle("SecDesc", parent=styles["BodyText"], fontName="Helvetica", fontSize=7, leading=8.5, textColor=C_TEXT_MUTED)
-
-    # Table styles
-    th_l = ParagraphStyle("THL", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=colors.white, alignment=TA_LEFT)
-    th_c = ParagraphStyle("THC", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=colors.white, alignment=TA_CENTER)
-    th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=colors.white, alignment=TA_RIGHT)
-
-    td_l = ParagraphStyle("TDL", fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_BODY, alignment=TA_LEFT)
-    td_l_bold = ParagraphStyle("TDLB", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_TEXT_DARK, alignment=TA_LEFT)
-    td_c = ParagraphStyle("TDC", fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_MUTED, alignment=TA_CENTER)
-    td_r = ParagraphStyle("TDR", fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_BODY, alignment=TA_RIGHT)
-    td_r_bold = ParagraphStyle("TDRB", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_TEXT_DARK, alignment=TA_RIGHT)
-    td_pos = ParagraphStyle("TDPos", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_POSITIVE, alignment=TA_RIGHT)
-    td_neg = ParagraphStyle("TDNeg", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_NEGATIVE, alignment=TA_RIGHT)
-
-    def esc(value: Any) -> str:
-        raw = "" if value is None else str(value)
-        return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-    def num_val(value: Any) -> float | None:
-        if isinstance(value, (int, float, Decimal)):
-            return float(value)
-        if isinstance(value, str):
-            cleaned = re.sub(r"[^0-9.\-]", "", value)
-            if cleaned and cleaned not in {"-", ".", "-."}:
-                try:
-                    return float(cleaned)
-                except ValueError:
-                    return None
+    if first.get(key) is None or last.get(key) is None:
         return None
+    base = 1 + float(first[key]) / 100
+    return None if abs(base) <= 1e-6 else ((1 + float(last[key]) / 100) / base - 1) * 100
 
-    def fmt_eur(value: Any, show_sign: bool = False) -> str:
-        n = num_val(value)
-        if n is None:
-            return esc(value)
-        sign_str = "+" if (show_sign and n > 0) else ("-" if n < 0 else "")
-        abs_n = abs(n)
-        return f"{sign_str}€ {abs_n:,.2f}"
 
-    def fmt_pct(value: Any, show_sign: bool = True) -> str:
-        n = num_val(value)
-        if n is None:
-            return esc(value)
-        sign_str = "+" if (show_sign and n > 0) else ("-" if n < 0 else "")
-        abs_n = abs(n)
-        return f"{sign_str}{abs_n:.2f}%"
+def report_window_returns(points: list[dict[str, Any]]) -> dict[str, float | None]:
+    if len(points) < 2:
+        return {"portfolio": None, "msci": None, "inflation": None}
+    return {
+        "portfolio": time_weighted_return_pct(points, "market_value", "net_contributions", "profit"),
+        "msci": report_benchmark_delta(points[0], points[-1], "msci_return_pct"),
+        "inflation": report_benchmark_delta(points[0], points[-1], "inflation_return_pct"),
+    }
 
-    def fmt_qty(value: Any) -> str:
-        n = num_val(value)
-        if n is None:
-            return esc(value)
-        if abs(n - round(n)) < 1e-6:
-            return f"{int(round(n)):,}"
-        if abs(n) < 0.01:
-            return f"{n:.6f}".rstrip("0").rstrip(".")
-        return f"{n:,.4f}".rstrip("0").rstrip(".")
 
-    def overview_dict() -> dict[str, Any]:
-        rows = tables.get("Overview", [])
-        return {str(row[0]): row[1] for row in rows[1:] if len(row) >= 2}
+def report_period_returns(series: list[dict[str, Any]], end: date) -> list[dict[str, Any]]:
+    """Returns over the usual windows and each calendar year before the current one."""
 
-    overview = overview_dict()
-    person_name = str(overview.get("Person") or "Portfolio")
-    window_name = str(overview.get("Window") or "All time")
-    gen_time = str(overview.get("Generated at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    if len(series) < 2:
+        return []
+    first = date.fromisoformat(series[0]["date"])
+    rows = []
+    for label, start in (("1m", months_before(end, 1)), ("ytd", date(end.year, 1, 1)), ("1y", months_before(end, 12)), ("all", None)):
+        if start is not None and start <= first:
+            continue
+        rows.append({"label": label, **report_window_returns(report_points_between(series, start, end))})
+    for year in range(end.year - 1, first.year - 1, -1):
+        returns = report_window_returns(report_points_between(series, date(year, 1, 1), date(year, 12, 31)))
+        if returns["portfolio"] is not None:
+            rows.append({"label": str(year), "partial_from": first.isoformat() if first > date(year, 1, 1) else None, **returns})
+    return rows
 
-    story: list[Any] = []
 
-    # ─────────────────────────────────────────────────────────────────────────
-    # 1. HEADER BANNER (Page 1)
-    # ─────────────────────────────────────────────────────────────────────────
-    header_left = [
-        Paragraph("PORTFOLIO DASHBOARD", s_brand),
-        Spacer(1, 1),
-        Paragraph("Executive Portfolio Report", s_title),
-        Spacer(1, 1),
-        Paragraph(f"<b>Portfolio:</b> {esc(person_name)}   •   <b>Window:</b> {esc(window_name)}", s_sub),
+def report_return_series(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Cumulative time-weighted return of the window at each point, with the benchmarks."""
+
+    if len(points) < 2:
+        return []
+    growth = time_weighted_growth(points, "market_value", "net_contributions", "profit")
+    if growth is None:
+        return []
+    first = points[0]
+    return [
+        {
+            "date": row["date"],
+            "portfolio": (factor - 1) * 100,
+            "msci": report_benchmark_delta(first, row, "msci_return_pct"),
+            "inflation": report_benchmark_delta(first, row, "inflation_return_pct"),
+        }
+        for row, factor in zip(points, growth)
     ]
 
-    header_right = [
-        Paragraph(f"<b>Generated:</b> {esc(gen_time)}", s_meta_bold),
-        Spacer(1, 1),
-        Paragraph("<b>Status:</b> Official Statement Ingest", s_meta),
-        Spacer(1, 1),
-        Paragraph("<b>Currency:</b> EUR (€) Normalized", s_meta),
-    ]
 
-    header_table = Table([[header_left, header_right]], colWidths=[PRINT_W * 0.65, PRINT_W * 0.35])
-    header_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ("TOPPADDING", (0, 0), (-1, -1), 0),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-    ]))
-    story.append(header_table)
-    story.append(Spacer(1, 4))
+def report_risk(stats: dict[str, Any] | None, after: date, end: date) -> dict[str, Any] | None:
+    """Volatility, Sharpe ratio, largest fall and extreme days of the window's daily returns."""
 
-    # Accent Bar
-    story.append(HRFlowable(width="100%", thickness=1.5, color=C_ACCENT, spaceBefore=1, spaceAfter=6))
+    rows = [row for row in (stats or {}).get("daily_returns") or [] if after < date.fromisoformat(row["date"]) <= end]
+    if len(rows) < 2:
+        return None
+    summary = return_series_statistics(rows, "price_return", SETTINGS.annual_risk_free_rate)
 
-    # ─────────────────────────────────────────────────────────────────────────
-    # 2. EXECUTIVE KPI CARDS (6 Cards)
-    # ─────────────────────────────────────────────────────────────────────────
-    mv_num = num_val(overview.get("Market value EUR"))
-    ret_num = num_val(overview.get("Return %"))
-    upl_num = num_val(overview.get("Unrealized P/L EUR"))
-    rpl_num = num_val(overview.get("Realized P/L EUR"))
-    net_num = num_val(overview.get("Net contributions EUR"))
-    priced_cnt = overview.get("Priced assets", 0)
-    unpriced_cnt = overview.get("Unpriced assets", 0)
+    def describe(key: str, name: str) -> dict[str, Any]:
+        selected = [row for row in rows if row.get(key) is not None]
+        level = peak = 1.0
+        peak_day = selected[0]["date"] if selected else None
+        worst: dict[str, Any] = {"pct": 0.0, "peak": None, "trough": None}
+        for row in selected:
+            level *= 1 + float(row[key])
+            if level > peak:
+                peak, peak_day = level, row["date"]
+            fall = (level / peak - 1) * 100
+            if fall < worst["pct"]:
+                worst = {"pct": fall, "peak": peak_day, "trough": row["date"]}
+        best_row = max(selected, key=lambda row: float(row[key]), default=None)
+        worst_row = min(selected, key=lambda row: float(row[key]), default=None)
+        figures = summary.get(name) or {}
+        return {
+            "volatility_pct": figures.get("annualized_volatility_pct"),
+            "sharpe": figures.get("sharpe_ratio"),
+            "drawdown": worst if worst["peak"] else {"pct": 0.0},
+            "best_pct": float(best_row[key]) * 100 if best_row else None,
+            "best_day": best_row["date"] if best_row else None,
+            "worst_pct": float(worst_row[key]) * 100 if worst_row else None,
+            "worst_day": worst_row["date"] if worst_row else None,
+        }
 
-    card_defs = [
-        {"label": "MARKET VALUE", "val": fmt_eur(mv_num) if mv_num is not None else "-", "style": s_card_val, "sub": "Current portfolio valuation"},
-        {"label": "TOTAL RETURN", "val": fmt_pct(ret_num) if ret_num is not None else "-", "style": s_card_val_pos if (ret_num or 0) >= 0 else s_card_val_neg, "sub": "Gain on invested capital"},
-        {"label": "UNREALIZED P/L", "val": fmt_eur(upl_num, show_sign=True) if upl_num is not None else "-", "style": s_card_val_pos if (upl_num or 0) >= 0 else s_card_val_neg, "sub": "Open positions gain/loss"},
-        {"label": "REALIZED P/L", "val": fmt_eur(rpl_num, show_sign=True) if rpl_num is not None else "-", "style": s_card_val_pos if (rpl_num or 0) >= 0 else s_card_val_neg, "sub": "Closed positions gain/loss"},
-        {"label": "NET CONTRIBUTIONS", "val": fmt_eur(net_num) if net_num is not None else "-", "style": s_card_val, "sub": "Total deposited capital"},
-        {"label": "TRACKED ASSETS", "val": f"{priced_cnt} Priced", "style": s_card_val, "sub": f"{unpriced_cnt} unpriced" if unpriced_cnt else "100% price coverage"},
-    ]
+    return {"days": len(rows), "portfolio": describe("price_return", "portfolio"), "msci": describe("msci_return", "msci")}
 
-    card_cells = []
-    for c in card_defs:
-        card_cells.append([
-            Paragraph(str(c["label"]), s_card_lbl),
-            Spacer(1, 1),
-            Paragraph(str(c["val"]), c["style"]),  # type: ignore[arg-type]
-            Spacer(1, 1),
-            Paragraph(str(c["sub"]), s_card_sub),
-        ])
 
-    cards_table = Table([card_cells], colWidths=[PRINT_W / 6.0] * 6)
-    cards_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), C_CARD_BG),
-        ("BOX", (0, 0), (-1, -1), 0.5, C_CARD_BORDER),
-        ("INNERGRID", (0, 0), (-1, -1), 0.5, C_CARD_BORDER),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]))
-    story.append(cards_table)
-    story.append(Spacer(1, 6))
+def report_asset_type(position: dict[str, Any]) -> str:
+    kind = str(position.get("asset_type") or "").upper()
+    if kind == "ETF":
+        return "etf"
+    if kind in {"STOCK", "EQUITY"}:
+        return "stock"
+    if kind in {"CUR", "CRYPTO", "CRYPTOCURRENCY"} or str(position.get("asset_class") or "") == "Crypto":
+        return "crypto"
+    return "other"
 
-    # ─────────────────────────────────────────────────────────────────────────
-    # 3. ACTIVE FILTERS STRIP
-    # ─────────────────────────────────────────────────────────────────────────
-    scope_items = [
-        ("PORTFOLIO", person_name),
-        ("TIMEFRAME", window_name),
-        ("BROKER", str(overview.get("Broker") or "All")),
-        ("BERKSHIRE", "13F Look-through" if str(overview.get("Berkshire mode")) == "lookthrough" else "Stock"),
-        ("COMPOSITION", "Proxy Gaps On" if str(overview.get("Proxy mode")) == "on" else "Official Only"),
-        ("FILTER", str(overview.get("Live filter") or "All Assets")),
-    ]
 
-    scope_cells = []
-    for lbl, val in scope_items:
-        scope_cells.append([
-            Paragraph(lbl, s_scope_lbl),
-            Spacer(1, 1),
-            Paragraph(esc(val), s_scope_val),
-        ])
+def report_broker_shares(position: dict[str, Any]) -> dict[str, float]:
+    """How a position's shares are split across brokers, from its buys and sells."""
 
-    scope_table = Table([scope_cells], colWidths=[PRINT_W / 6.0] * 6)
-    scope_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F1F5F9")),
-        ("BOX", (0, 0), (-1, -1), 0.5, C_GRID),
-        ("INNERGRID", (0, 0), (-1, -1), 0.5, C_GRID),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-    ]))
-    story.append(scope_table)
-    story.append(Spacer(1, 8))
+    trades = position.get("trades") or []
+    if not trades:
+        return {str(position.get("broker") or "Crypto Wallet"): 1.0}
+    held: dict[str, float] = {}
+    for trade in trades:
+        if trade.get("side") == "corporate":
+            continue
+        sign = 1 if trade.get("side") == "buy" else -1
+        held[trade["broker"]] = held.get(trade["broker"], 0.0) + sign * float(trade.get("quantity") or 0)
+    positive = {broker: quantity for broker, quantity in held.items() if quantity > 1e-9}
+    total = sum(positive.values())
+    if not total:
+        return {str(trades[-1].get("broker") or ""): 1.0}
+    return {broker: quantity / total for broker, quantity in positive.items()}
 
-    # ─────────────────────────────────────────────────────────────────────────
-    # 4. SECTION HEADER HELPER
-    # ─────────────────────────────────────────────────────────────────────────
-    def section_header_flowable(sec_title: str, sec_desc: str) -> Table:
-        badge = Table([[""]], colWidths=[3], rowHeights=[12])
-        badge.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), C_ACCENT),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-            ("TOPPADDING", (0, 0), (-1, -1), 0),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-        ]))
-        title_block = [
-            Paragraph(sec_title, s_sec_hdr),
-            Spacer(1, 1),
-            Paragraph(sec_desc, s_sec_desc),
+
+def report_top(items: list[dict[str, Any]], name_key: str, limit: int = REPORT_TOP_ITEMS) -> list[dict[str, Any]]:
+    """The largest items by value, the rest summed into one "Other" row."""
+
+    ordered = sorted(items, key=lambda item: float(item.get("market_value_eur") or 0), reverse=True)
+    rows = [{"name": item.get(name_key) or "Other", "value": float(item.get("market_value_eur") or 0), "weight": float(item.get("weight_pct") or 0)} for item in ordered]
+    if len(rows) <= limit + 1:
+        return rows
+    rest = rows[limit:]
+    return [*rows[:limit], {"name": "Other", "value": sum(row["value"] for row in rest), "weight": sum(row["weight"] for row in rest)}]
+
+
+def report_in_window(day: Any, after: date | None, end: date | None = None) -> bool:
+    try:
+        value = date.fromisoformat(str(day)[:10])
+    except ValueError:
+        return False
+    return (after is None or value > after) and (end is None or value <= end)
+
+
+def report_sells(positions: list[dict[str, Any]], after: date | None, end: date | None) -> list[dict[str, Any]]:
+    """Every sale in the window with its average cost and pre-tax result."""
+
+    rows = []
+    for position in positions:
+        for trade in position.get("trades") or []:
+            if trade.get("side") != "sell" or not report_in_window(trade.get("date"), after, end):
+                continue
+            result = float(trade.get("realized_pl_eur") or 0)
+            cost = float(trade["cost_eur"]) if trade.get("cost_eur") is not None else float(trade.get("amount_eur") or 0) - result
+            rows.append({
+                "date": trade["date"],
+                "broker": trade.get("broker") or "",
+                "asset": position.get("asset") or "",
+                "symbol": position.get("symbol") or "",
+                "isin": position.get("isin") or "",
+                "type": report_asset_type(position),
+                "closed": not position.get("is_open"),
+                "quantity": float(trade.get("quantity") or 0),
+                "proceeds": cost + result,
+                "cost": cost,
+                "result": result,
+            })
+    return sorted(rows, key=lambda row: row["date"])
+
+
+def report_household(expenses: dict[str, Any], start: date | None) -> dict[str, Any] | None:
+    """Income and expenses of the window, as the page counts them (own-account transfers left out)."""
+
+    totals = {"income": 0.0, "spend": 0.0, "credits": 0.0}
+    by_year: dict[str, dict[str, float]] = {}
+    by_month: dict[str, dict[str, float]] = {}
+    categories: dict[str, float] = {}
+    for row in expenses.get("rows") or []:
+        if row.get("internal") or (start is not None and not report_in_window(row.get("date"), start - timedelta(days=1))):
+            continue
+        kind = expense_row_kind(row)
+        amount = float(row.get("amount_eur") or 0)
+        if kind == "refund":
+            kind, amount = "spend", -amount
+        if kind not in totals:
+            continue
+        totals[kind] += amount
+        day = str(row.get("date") or "")
+        for bucket in (by_year.setdefault(day[:4], {"income": 0.0, "spend": 0.0}), by_month.setdefault(day[:7], {"income": 0.0, "spend": 0.0})):
+            if kind in bucket:
+                bucket[kind] += amount
+        if kind == "spend":
+            category = str(row.get("category") or "Uncategorized")
+            categories[category] = categories.get(category, 0.0) + amount
+    if not any(totals.values()):
+        return None
+    spend = totals["spend"] or 1.0
+    category_rows = [{"market_value_eur": amount, "weight_pct": amount / spend * 100, "category": name} for name, amount in categories.items() if amount > 0]
+    return {
+        "totals": {**totals, "net": totals["income"] - totals["spend"]},
+        "by_year": [{"year": year, **values, "net": values["income"] - values["spend"]} for year, values in sorted(by_year.items(), reverse=True)],
+        "by_month": [{"month": month, **values, "net": values["income"] - values["spend"]} for month, values in sorted(by_month.items(), reverse=True)[:12]],
+        "categories": report_top(category_rows, "category", 11),
+        "coverage": [{"source": row.get("source"), "first": row.get("first_date"), "last": row.get("last_date")} for row in expenses.get("coverage") or [] if row.get("first_date")],
+    }
+
+
+def report_tax_years(payload: dict[str, Any], first_year: int, end: date) -> list[dict[str, Any]]:
+    """For each calendar year: sales, dividends, interest, costs and holdings at the start and end."""
+
+    positions = payload.get("positions") or []
+    dividends = (payload.get("dividends") or {}).get("rows") or []
+    interest = (payload.get("cash_interests") or {}).get("payments") or []
+    frictions = (payload.get("frictions") or {}).get("rows") or []
+    holdings = payload.get("year_end_holdings") or []
+    years = []
+    for year in range(end.year, first_year - 1, -1):
+        after, until = date(year - 1, 12, 31), min(date(year, 12, 31), end)
+        sales = report_sells(positions, after, until)
+        realised: dict[tuple[str, str], dict[str, Any]] = {}
+        for sale in sales:
+            bucket = realised.setdefault((sale["broker"], sale["type"]), {"broker": sale["broker"], "type": sale["type"], "gains": 0.0, "losses": 0.0})
+            bucket["gains" if sale["result"] >= 0 else "losses"] += sale["result"]
+        year_dividends = sorted(
+            ({"date": row["date"], "broker": row.get("broker") or "", "asset": row.get("asset") or "", "isin": row.get("isin") or "",
+              "gross": float(row.get("gross_eur") or 0), "withheld": float(row.get("tax_eur") or 0), "net": float(row.get("amount_eur") or 0)}
+             for row in dividends if report_in_window(row.get("date"), after, until)),
+            key=lambda row: (row["broker"], row["date"]),
+        )
+        year_interest: dict[str, dict[str, Any]] = {}
+        for row in interest:
+            if report_in_window(row.get("date"), after, until):
+                bucket = year_interest.setdefault(row.get("broker") or "", {"broker": row.get("broker") or "", "count": 0, "gross": 0.0, "withheld": 0.0, "net": 0.0})
+                bucket["count"] += 1
+                bucket["gross"] += float(row.get("gross_eur") or 0)
+                bucket["withheld"] += float(row.get("tax_eur") or 0)
+                bucket["net"] += float(row.get("net_eur") or 0)
+        costs: dict[tuple[str, str, bool], dict[str, Any]] = {}
+        for row in frictions:
+            if row.get("type") not in {"cost", "tax"} or not report_in_window(row.get("date"), after, until):
+                continue
+            key = (row.get("broker") or "", row["type"], bool(row.get("estimated")))
+            bucket = costs.setdefault(key, {"broker": key[0], "type": key[1], "estimated": key[2], "count": 0, "amount": 0.0})
+            bucket["count"] += 1
+            bucket["amount"] += float(row.get("amount_eur") or 0)
+        gains = sum(row["gains"] for row in realised.values())
+        losses = sum(row["losses"] for row in realised.values())
+        year_costs = list(costs.values())
+        year_holdings = [
+            {"broker": row["broker"], "asset": row["asset"], "isin": row.get("isin") or "", "start_quantity": row["start_quantity"], "start_value": row["start_value_eur"],
+             "end_quantity": row["end_quantity"], "end_value": row["end_value_eur"], "days": row["days_held"]}
+            for row in holdings if row.get("year") == year
         ]
-        t = Table([[badge, title_block]], colWidths=[7, PRINT_W - 7])
-        t.setStyle(TableStyle([
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-            ("TOPPADDING", (0, 0), (-1, -1), 0),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-        ]))
-        return t
+        years.append({
+            "year": year,
+            "as_of": until.isoformat(),
+            "partial": until < date(year, 12, 31),
+            "summary": {
+                "gains": gains, "losses": losses, "net": gains + losses,
+                "dividends_gross": sum(row["gross"] for row in year_dividends),
+                "dividends_withheld": sum(row["withheld"] for row in year_dividends),
+                "interest_gross": sum(row["gross"] for row in year_interest.values()),
+                "interest_withheld": sum(row["withheld"] for row in year_interest.values()),
+                "costs": sum(row["amount"] for row in year_costs if row["type"] == "cost"),
+                "taxes": sum(row["amount"] for row in year_costs if row["type"] == "tax" and not row["estimated"]),
+                "estimated": sum(row["amount"] for row in year_costs if row["estimated"]),
+            },
+            "realised_by": [{**row, "net": row["gains"] + row["losses"]} for row in sorted(realised.values(), key=lambda item: (item["broker"], item["type"]))],
+            "sales": sales,
+            "sales_total": {key: sum(row[key] for row in sales) for key in ("proceeds", "cost", "result")},
+            "dividends": year_dividends,
+            "dividends_total": {key: sum(row[key] for row in year_dividends) for key in ("gross", "withheld", "net")},
+            "interest": sorted(year_interest.values(), key=lambda row: row["broker"]),
+            "costs": sorted(year_costs, key=lambda row: (row["broker"], row["type"], row["estimated"])),
+            "holdings": year_holdings,
+        })
+    return years
 
-    def asset_badge_html(asset_name: str, asset_type: str = "", symbol: str = "", isin: str = "") -> str:
-        badge_text = symbol or ""
-        if not badge_text and isin:
-            badge_text = isin[:4]
-        if not badge_text:
-            cleaned = re.sub(r"[^A-Za-z0-9]", "", asset_name.upper())
-            badge_text = cleaned[:4] or "ASSET"
 
-        badge_color = "#2563EB"
-        type_l = asset_type.upper()
-        if "ETF" in type_l:
-            badge_color = "#2563EB"
-        elif "STOCK" in type_l or "EQUITY" in type_l:
-            badge_color = "#6D28D9"
-        elif "CRYPTO" in type_l:
-            badge_color = "#B45309"
-        elif "CUR" in type_l or "CASH" in type_l:
-            badge_color = "#0F766E"
+def build_portfolio_report(
+    payload: dict[str, Any],
+    kind: str,
+    period: str,
+    custom_start: date | None = None,
+    options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The figures of the PDF report (pdf_report.render lays them out).
 
-        return f'<font color="{badge_color}"><b>[{esc(badge_text)}]</b></font> {esc(asset_name)}'
+    ``full`` is the whole report with the income and expenses summary, ``share`` the
+    same without anything about personal spending, ``tax`` the per-year tax summary.
+    """
 
-    # ─────────────────────────────────────────────────────────────────────────
-    # 5. TABLE BUILDER
-    # ─────────────────────────────────────────────────────────────────────────
-    def build_custom_table(
-        section_name: str,
-        rows: list[list[Any]],
-        max_rows: int = 30,
-    ) -> tuple[Table | None, int]:
-        if not rows:
-            return None, 0
+    kind = kind if kind in REPORT_KINDS else "full"
+    period = (period or "all").lower()
+    options = options or {}
+    series = payload.get("valuation_series") or []
+    points = export_period_series(series, period, custom_start)
+    end = date.fromisoformat(points[-1]["date"]) if points else date.today()
+    window_base = date.fromisoformat(points[0]["date"]) if points else end
+    after = None if period == "all" else window_base
+    broker = str(options.get("broker") or "all")
+    broker_label = None if broker.lower() == "all" else next((name for name in payload.get("brokers") or [] if name.lower() == broker.lower()), broker)
+    report: dict[str, Any] = {
+        "kind": kind,
+        "person_name": payload.get("person_name") or payload.get("person") or "",
+        "period": period,
+        "period_start": custom_start.isoformat() if period == "custom" and custom_start else None,
+        "start": window_base.isoformat(),
+        "end": end.isoformat(),
+        "prices_as_of": payload.get("pricing_as_of"),
+        "generated_at": str(payload.get("generated_at") or date.today().isoformat())[:10],
+        "broker_label": broker_label,
+        "options": {key: bool(options.get(key)) for key in ("live_only", "berkshire_lookthrough", "proxy")},
+    }
+    positions = payload.get("positions") or []
+    if kind == "tax":
+        activity = [str(trade.get("date") or "") for row in positions for trade in row.get("trades") or []]
+        activity += [str(row.get("date") or "") for row in (payload.get("dividends") or {}).get("rows") or []]
+        activity += [str(row.get("date") or "") for row in (payload.get("cash_interests") or {}).get("payments") or []]
+        years_active = [int(day[:4]) for day in activity if day[:4].isdigit()]
+        first_year = min(years_active) if years_active else end.year
+        if after is not None:
+            first_year = max(first_year, (after + timedelta(days=1)).year)
+        report["tax_years"] = report_tax_years(payload, first_year, end)
+        return report
 
-        headers = [str(h) for h in rows[0]]
-        data_rows = rows[1:]
-        total_data_count = len(data_rows)
-        if not data_rows:
-            data_rows = [["No data available for this selection.", *["" for _ in headers[1:]]]]
+    totals = payload.get("totals") or {}
+    window = report_window_returns(points)
+    value_now = float(totals.get("market_value") or (points[-1]["market_value"] if points else 0))
+    if after is None:
+        start_value, net_flows = 0.0, float(totals.get("net_contributions") or 0)
+    else:
+        start_value = float(points[0]["market_value"])
+        net_flows = float(points[-1]["net_contributions"]) - float(points[0]["net_contributions"])
+    dividend_rows = [row for row in (payload.get("dividends") or {}).get("rows") or [] if report_in_window(row.get("date"), after, end)]
+    interest_rows = [row for row in (payload.get("cash_interests") or {}).get("payments") or [] if report_in_window(row.get("date"), after, end)]
+    report["summary"] = {
+        "start_value": start_value,
+        "end_value": value_now,
+        "net_flows": net_flows,
+        "gain": value_now - start_value - net_flows,
+        "twr_pct": window["portfolio"],
+        "msci_pct": window["msci"],
+        "inflation_pct": window["inflation"],
+        "income_net": sum(float(row.get("amount_eur") or 0) for row in dividend_rows) + sum(float(row.get("net_eur") or 0) for row in interest_rows),
+    }
+    report["value_series"] = [{"date": row["date"], "value": row["market_value"], "contributions": row["net_contributions"]} for row in points]
+    report["return_series"] = report_return_series(points)
+    report["period_returns"] = report_period_returns(series, end)
+    report["risk"] = report_risk(payload.get("stats"), window_base, end)
 
-        display_data = data_rows[:max_rows]
+    open_positions = sorted((row for row in positions if row.get("is_open")), key=lambda row: float(row.get("market_value_eur") or 0), reverse=True)
+    held_value = sum(float(row.get("market_value_eur") or 0) for row in open_positions) or 1.0
+    by_broker: dict[str, float] = {}
+    holdings = []
+    for row in open_positions:
+        shares = report_broker_shares(row)
+        value = row.get("market_value_eur")
+        for name, share in shares.items():
+            by_broker[name] = by_broker.get(name, 0.0) + share * float(value or 0)
+        holdings.append({
+            "asset": row.get("asset") or "",
+            "symbol": row.get("symbol") or "",
+            "brokers": sorted(shares, key=lambda name: -shares[name]),
+            "quantity": row.get("quantity"),
+            "price": row.get("price") if row.get("pricing_status") == "priced" else None,
+            "price_currency": row.get("price_currency") or "",
+            "value": value,
+            "weight": float(value or 0) / held_value * 100,
+            "cost": row.get("cost_basis_eur"),
+            "gain": row.get("unrealized_pl_eur"),
+            "gain_pct": row.get("unrealized_pl_pct"),
+        })
+    cost_total = sum(float(row.get("cost") or 0) for row in holdings)
+    gain_total = sum(float(row.get("gain") or 0) for row in holdings)
+    report["holdings"] = holdings
+    report["holdings_total"] = {"value": sum(float(row.get("value") or 0) for row in holdings), "cost": cost_total, "gain": gain_total,
+                                "gain_pct": gain_total / cost_total * 100 if cost_total else None}
+    report["allocation"] = {
+        "brokers": [{"name": name, "value": value, "weight": value / held_value * 100} for name, value in sorted(by_broker.items(), key=lambda item: -item[1]) if value > 0.005],
+        "classes": report_top((payload.get("distribution") or {}).get("asset_classes") or [], "asset_class"),
+    }
 
-        col_widths: list[float] = []
-        alignments: list[str] = []
+    sales: dict[str, dict[str, Any]] = {}
+    for sale in report_sells(positions, after, end):
+        bucket = sales.setdefault(sale["asset"], {"asset": sale["asset"], "symbol": sale["symbol"], "closed": sale["closed"], "count": 0, "last_sale": None, "proceeds": 0.0, "cost": 0.0, "result": 0.0})
+        bucket["count"] += 1
+        bucket["last_sale"] = sale["date"]
+        for key in ("proceeds", "cost", "result"):
+            bucket[key] += sale[key]
+    sale_rows = sorted(sales.values(), key=lambda row: row["last_sale"], reverse=True)
+    for row in sale_rows:
+        row["result_pct"] = row["result"] / row["cost"] * 100 if row["cost"] else None
+    report["sales"] = sale_rows
+    report["sales_total"] = {"count": sum(row["count"] for row in sale_rows), **{key: sum(row[key] for row in sale_rows) for key in ("proceeds", "cost", "result")}}
 
-        if section_name == "Benchmark Comparison":
-            col_widths = [326, 180, 280]
-            alignments = ["L", "R", "L"]
-        elif section_name == "Holdings":
-            col_widths = [161, 42, 82, 55, 45, 50, 42, 75, 65, 65, 54, 50]
-            alignments = ["L", "C", "C", "C", "R", "R", "C", "R", "R", "R", "R", "C"]
-        elif section_name == "Distribution":
-            col_widths = [436, 90, 130, 130]
-            alignments = ["L", "C", "R", "R"]
-        elif section_name in {"Sectors", "Geographies", "Asset Classes"}:
-            col_widths = [466, 160, 160]
-            alignments = ["L", "R", "R"]
-        elif section_name == "Missing Composition":
-            col_widths = [416, 130, 120, 120]
-            alignments = ["L", "C", "R", "C"]
-        elif section_name == "Dividends Yearly":
-            col_widths = [136, 130, 170, 170, 180]
-            alignments = ["L", "R", "R", "R", "R"]
-        elif section_name == "Dividends Payments":
-            col_widths = [70, 90, 246, 90, 95, 95, 100]
-            alignments = ["C", "C", "L", "C", "R", "R", "R"]
-        elif section_name == "Contributions":
-            col_widths = [126, 220, 220, 220]
-            alignments = ["C", "R", "R", "R"]
-        elif section_name == "Frictions":
-            col_widths = [70, 90, 95, 431, 100]
-            alignments = ["C", "C", "C", "L", "R"]
-        elif section_name == "Expense Categories":
-            col_widths = [386, 100, 150, 150]
-            alignments = ["L", "R", "R", "R"]
-        elif section_name == "Expense Rows":
-            col_widths = [55, 65, 110, 124, 45, 75, 75, 65, 42, 65, 65]
-            alignments = ["C", "C", "L", "L", "C", "L", "L", "R", "C", "R", "C"]
-        elif section_name == "Expense Credits":
-            col_widths = [65, 70, 130, 154, 90, 90, 75, 42, 70]
-            alignments = ["C", "C", "L", "L", "L", "L", "R", "C", "R"]
-        else:
-            col_count = len(headers)
-            w = PRINT_W / max(1, col_count)
-            col_widths = [w] * col_count
-            alignments = ["L"] * col_count
+    distribution = payload.get("distribution") or {}
+    report["exposure"] = {
+        "sectors": report_top(distribution.get("sectors") or [], "sector"),
+        "regions": report_top(distribution.get("geographies") or [], "geo"),
+        "underlying": [{"name": row.get("holding"), "ticker": row.get("holding_ticker"), "value": row.get("market_value_eur"), "weight": row.get("weight_pct")}
+                       for row in (distribution.get("underlying") or [])[:16]],
+        "covered": distribution.get("covered_assets", 0),
+        "open": distribution.get("open_assets", 0),
+    }
 
-        table_cells = []
+    dividend_years: dict[str, dict[str, Any]] = {}
+    payers: dict[str, float] = {}
+    for row in dividend_rows:
+        bucket = dividend_years.setdefault(str(row["date"])[:4], {"year": str(row["date"])[:4], "count": 0, "gross": 0.0, "withheld": 0.0, "net": 0.0})
+        bucket["count"] += 1
+        bucket["gross"] += float(row.get("gross_eur") or 0)
+        bucket["withheld"] += float(row.get("tax_eur") or 0)
+        bucket["net"] += float(row.get("amount_eur") or 0)
+        payers[row.get("asset") or ""] = payers.get(row.get("asset") or "", 0.0) + float(row.get("amount_eur") or 0)
+    interest_brokers: dict[str, dict[str, Any]] = {}
+    for row in interest_rows:
+        bucket = interest_brokers.setdefault(row.get("broker") or "", {"broker": row.get("broker") or "", "count": 0, "gross": 0.0, "withheld": 0.0, "net": 0.0})
+        bucket["count"] += 1
+        bucket["gross"] += float(row.get("gross_eur") or 0)
+        bucket["withheld"] += float(row.get("tax_eur") or 0)
+        bucket["net"] += float(row.get("net_eur") or 0)
+    dividend_total = sum(payers.values()) or 1.0
+    report["income"] = {
+        "dividends_by_year": sorted(dividend_years.values(), key=lambda row: row["year"], reverse=True),
+        "dividends_total": {key: sum(row[key] for row in dividend_years.values()) for key in ("count", "gross", "withheld", "net")},
+        "top_payers": report_top([{"asset": name, "market_value_eur": amount, "weight_pct": amount / dividend_total * 100} for name, amount in payers.items()], "asset", 7),
+        "interest_by_broker": sorted(interest_brokers.values(), key=lambda row: -row["net"]),
+    }
 
-        # 1. Header row
-        hdr_row = []
-        for cidx, h_text in enumerate(headers):
-            align = alignments[cidx] if cidx < len(alignments) else "L"
-            h_style = th_c if align == "C" else (th_r if align == "R" else th_l)
-            hdr_row.append(Paragraph(esc(h_text), h_style))
-        table_cells.append(hdr_row)
+    contributions = payload.get("net_contributions") or {}
+    flow_years: dict[str, dict[str, Any]] = {}
+    for row in contributions.get("by_date") or []:
+        if report_in_window(row.get("date"), after, end):
+            bucket = flow_years.setdefault(str(row["date"])[:4], {"year": str(row["date"])[:4], "bought": 0.0, "sold": 0.0, "net": 0.0})
+            bucket["bought"] += float(row.get("buys_eur") or 0)
+            bucket["sold"] += float(row.get("sells_eur") or 0)
+            bucket["net"] += float(row.get("buys_eur") or 0) - float(row.get("sells_eur") or 0)
+    flow_brokers: dict[str, dict[str, Any]] = {}
+    for row in contributions.get("by_broker_date") or []:
+        if report_in_window(row.get("date"), after, end):
+            bucket = flow_brokers.setdefault(row.get("broker") or "", {"broker": row.get("broker") or "", "bought": 0.0, "sold": 0.0, "net": 0.0})
+            bucket["bought"] += float(row.get("buys_eur") or 0)
+            bucket["sold"] += float(row.get("sells_eur") or 0)
+            bucket["net"] += float(row.get("buys_eur") or 0) - float(row.get("sells_eur") or 0)
+    report["flows"] = {
+        "by_year": sorted(flow_years.values(), key=lambda row: row["year"], reverse=True),
+        "by_broker": sorted(flow_brokers.values(), key=lambda row: -row["bought"]),
+        "total": {key: sum(row[key] for row in flow_years.values()) for key in ("bought", "sold", "net")},
+    }
 
-        # 2. Data rows
-        for ridx, row in enumerate(display_data):
-            cell_row = []
-            for cidx, cell in enumerate(row):
-                h_name = headers[cidx] if cidx < len(headers) else ""
-                align = alignments[cidx] if cidx < len(alignments) else "L"
-                val_num = num_val(cell)
+    cost_years: dict[str, dict[str, Any]] = {}
+    for row in (payload.get("frictions") or {}).get("rows") or []:
+        if not report_in_window(row.get("date"), after, end):
+            continue
+        bucket = cost_years.setdefault(str(row["date"])[:4], {"year": str(row["date"])[:4], "costs": 0.0, "taxes": 0.0, "dividend_tax": 0.0, "estimated": 0.0, "total": 0.0})
+        amount = float(row.get("amount_eur") or 0)
+        column = "estimated" if row.get("estimated") else {"cost": "costs", "tax": "taxes", "dividend_tax": "dividend_tax"}.get(str(row.get("type")), "costs")
+        bucket[column] += amount
+        bucket["total"] += amount
+    report["costs"] = sorted(cost_years.values(), key=lambda row: row["year"], reverse=True)
+    report["costs_total"] = {key: sum(row[key] for row in cost_years.values()) for key in ("costs", "taxes", "dividend_tax", "estimated", "total")}
 
-                if section_name == "Holdings":
-                    if cidx == 0:
-                        asset_type = str(row[1]) if len(row) > 1 else ""
-                        symbol = str(row[3]) if len(row) > 3 else ""
-                        isin = str(row[2]) if len(row) > 2 else ""
-                        html_text = asset_badge_html(str(cell), asset_type, symbol, isin)
-                        cell_row.append(Paragraph(html_text, td_l))
-                        continue
-                    elif cidx in {7, 8}:
-                        formatted = fmt_eur(val_num)
-                        cell_row.append(Paragraph(formatted, td_r_bold if cidx == 7 else td_r))
-                        continue
-                    elif cidx == 9:
-                        formatted = fmt_eur(val_num, show_sign=True)
-                        st = td_pos if (val_num or 0) >= 0 else td_neg
-                        cell_row.append(Paragraph(formatted, st))
-                        continue
-                    elif cidx == 10:
-                        formatted = fmt_pct(val_num)
-                        st = td_pos if (val_num or 0) >= 0 else td_neg
-                        cell_row.append(Paragraph(formatted, st))
-                        continue
-                    elif cidx == 4:
-                        cell_row.append(Paragraph(fmt_qty(val_num), td_r))
-                        continue
-                    elif cidx == 5:
-                        cell_row.append(Paragraph(f"{val_num:,.2f}" if val_num is not None else esc(cell), td_r))
-                        continue
-                    elif cidx == 11:
-                        st_txt = str(cell or "").capitalize()
-                        color_hex = "#047857" if st_txt == "Priced" else ("#64748B" if st_txt == "Closed" else "#B45309")
-                        cell_row.append(Paragraph(f'<font color="{color_hex}"><b>{esc(st_txt)}</b></font>', td_c))
-                        continue
-
-                elif section_name == "Benchmark Comparison":
-                    if cidx == 1:
-                        formatted = fmt_pct(val_num)
-                        st = td_pos if (val_num or 0) >= 0 else td_neg
-                        cell_row.append(Paragraph(formatted, st))
-                        continue
-                    elif cidx == 2:
-                        txt = str(cell or "")
-                        if "Outperformance" in txt or "Real gain" in txt:
-                            cell_row.append(Paragraph(f'<b><font color="#047857">● {esc(txt)}</font></b>', td_l))
-                        elif "Underperformance" in txt or "Real loss" in txt:
-                            cell_row.append(Paragraph(f'<b><font color="#DC2626">● {esc(txt)}</font></b>', td_l))
-                        else:
-                            cell_row.append(Paragraph(esc(txt), td_l))
-                        continue
-
-                elif section_name == "Distribution":
-                    if cidx == 0:
-                        ticker = str(row[1]) if len(row) > 1 else ""
-                        html_text = f'<font color="#2563EB"><b>[{esc(ticker or "HOLD")}]</b></font> {esc(cell)}'
-                        cell_row.append(Paragraph(html_text, td_l))
-                        continue
-                    elif cidx == 2:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
-                        continue
-                    elif cidx == 3:
-                        cell_row.append(Paragraph(fmt_pct(val_num, show_sign=False), td_r))
-                        continue
-
-                elif section_name in {"Sectors", "Geographies", "Asset Classes"}:
-                    if cidx == 1:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
-                        continue
-                    elif cidx == 2:
-                        cell_row.append(Paragraph(fmt_pct(val_num, show_sign=False), td_r))
-                        continue
-
-                elif section_name == "Missing Composition":
-                    if cidx == 2:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
-                        continue
-                    elif cidx == 3:
-                        st_txt = str(cell or "").replace("_", " ").title()
-                        cell_row.append(Paragraph(f'<font color="#B45309"><b>{esc(st_txt)}</b></font>', td_c))
-                        continue
-
-                elif section_name == "Dividends Yearly":
-                    if cidx in {2, 4}:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_pos if cidx == 2 else td_r_bold))
-                        continue
-                    elif cidx == 3:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r))
-                        continue
-
-                elif section_name == "Dividends Payments":
-                    if cidx in {4, 6}:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold if cidx == 4 else td_r))
-                        continue
-                    elif cidx == 5:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r))
-                        continue
-
-                elif section_name == "Contributions":
-                    if cidx in {1, 2}:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r))
-                        continue
-                    elif cidx == 3:
-                        cell_row.append(Paragraph(fmt_eur(val_num, show_sign=True), td_r_bold))
-                        continue
-
-                elif section_name == "Frictions":
-                    if cidx == 2:
-                        raw_type = str(cell or "").replace("_", " ").title()
-                        cell_row.append(Paragraph(esc(raw_type), td_c))
-                        continue
-                    elif cidx == 4:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_neg))
-                        continue
-
-                elif section_name == "Expense Categories":
-                    if cidx == 2:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
-                        continue
-                    elif cidx == 3:
-                        cell_row.append(Paragraph(fmt_pct(val_num, show_sign=False), td_r))
-                        continue
-
-                elif section_name in {"Expense Rows", "Expense Credits"}:
-                    if "Amount EUR" in h_name:
-                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
-                        continue
-                    elif h_name == "Flow kind":
-                        flow_str = str(cell or "").capitalize()
-                        f_color = "#047857" if flow_str == "Income" else "#334155"
-                        cell_row.append(Paragraph(f'<font color="{f_color}"><b>{esc(flow_str)}</b></font>', td_c))
-                        continue
-                    elif h_name == "Confidence" and val_num is not None:
-                        cell_row.append(Paragraph(f"{int(round(val_num * 100))}%", td_c))
-                        continue
-                    elif h_name == "Native amount" and val_num is not None:
-                        cell_row.append(Paragraph(f"{val_num:,.2f}", td_r))
-                        continue
-
-                cell_style = td_c if align == "C" else (td_r if align == "R" else td_l)
-                cell_row.append(Paragraph(esc(cell), cell_style))
-            table_cells.append(cell_row)
-
-        table = Table(table_cells, colWidths=col_widths, repeatRows=1)
-        table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), C_HDR_BG),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, C_ZEBRA]),
-            ("GRID", (0, 0), (-1, -1), 0.3, C_GRID),
-            ("TOPPADDING", (0, 0), (-1, 0), 3.5),
-            ("BOTTOMPADDING", (0, 0), (-1, 0), 3.5),
-            ("LEFTPADDING", (0, 0), (-1, -1), 4.5),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 4.5),
-            ("TOPPADDING", (0, 1), (-1, -1), 2.5),
-            ("BOTTOMPADDING", (0, 1), (-1, -1), 2.5),
-        ]))
-        return table, total_data_count
-
-    # ─────────────────────────────────────────────────────────────────────────
-    # 6. PAGE 1: BENCHMARK & ASSET CLASS SNAPSHOT
-    # ─────────────────────────────────────────────────────────────────────────
-    bm_rows = tables.get("Benchmark Comparison", [])
-    if bm_rows:
-        story.append(section_header_flowable(
-            "Benchmark & Market Comparison",
-            "Comparative return against MSCI World, cash proxy (XEON), and Eurozone inflation",
-        ))
-        story.append(Spacer(1, 3))
-        bm_table, _ = build_custom_table("Benchmark Comparison", bm_rows)
-        if bm_table:
-            story.append(bm_table)
-        story.append(Spacer(1, 6))
-
-    ac_rows = tables.get("Asset Classes", [])
-    if ac_rows:
-        story.append(section_header_flowable(
-            "Asset Class Breakdown",
-            "High-level portfolio allocation across major asset classes",
-        ))
-        story.append(Spacer(1, 3))
-        ac_table, _ = build_custom_table("Asset Classes", ac_rows, max_rows=10)
-        if ac_table:
-            story.append(ac_table)
-
-    # ─────────────────────────────────────────────────────────────────────────
-    # 7. CHAPTERS & MULTI-SECTION ORGANIZATION
-    # ─────────────────────────────────────────────────────────────────────────
-    # Chapter 2: Holdings
-    holdings_rows = tables.get("Holdings", [])
-    if holdings_rows and len(holdings_rows) > 1:
-        story.append(PageBreak())
-        story.append(section_header_flowable(
-            "Holdings & Open Positions",
-            "All open equities, ETFs, crypto assets, and cash balances ranked by current market value",
-        ))
-        story.append(Spacer(1, 4))
-        tbl, count = build_custom_table("Holdings", holdings_rows, max_rows=30)
-        if tbl:
-            story.append(tbl)
-        if count > 30:
-            story.append(Spacer(1, 3))
-            story.append(Paragraph(f"Showing first 30 rows of {count:,} total records. Export as XLSX for complete data workbook.", s_sec_desc))
-
-    # Chapter 3: Portfolio Look-Through & Distribution
-    dist_sections = [
-        ("Distribution", "Underlying Asset Look-Through", "Top underlying holdings aggregated across all direct and ETF exposures"),
-        ("Sectors", "Sector Allocation", "Portfolio exposure categorized by GICS industry sectors"),
-        ("Geographies", "Geographic Allocation", "Exposure by regional economic area and sovereign market"),
-        ("Missing Composition", "Missing Composition Data", "Securities pending look-through composition breakdown"),
-    ]
-    has_dist = any(len(tables.get(k, [])) > 1 for k, _, _ in dist_sections)
-    if has_dist:
-        story.append(PageBreak())
-        for idx, (sec_key, sec_title, sec_desc) in enumerate(dist_sections):
-            rows = tables.get(sec_key, [])
-            if not rows or len(rows) <= 1:
-                continue
-            if idx > 0:
-                story.append(Spacer(1, 10))
-            sec_elements = [
-                section_header_flowable(sec_title, sec_desc),
-                Spacer(1, 3),
-            ]
-            tbl, count = build_custom_table(sec_key, rows, max_rows=25)
-            if tbl:
-                sec_elements.append(tbl)
-            if count > 25:
-                sec_elements.append(Spacer(1, 2))
-                sec_elements.append(Paragraph(f"Showing first 25 rows of {count:,} records. Use XLSX for complete table.", s_sec_desc))
-            story.append(KeepTogether(sec_elements))
-
-    # Chapter 4: Dividends & Cash Movements
-    income_sections = [
-        ("Dividends Yearly", "Dividend Income History", "Annual dividend distribution summary, withholding taxes, and gross yield"),
-        ("Dividends Payments", "Recent Dividend Payments", "Individual dividend and distribution payouts received"),
-        ("Contributions", "Capital Inflows & Outflows", "Historical deposit and withdrawal transactions"),
-        ("Frictions", "Transaction Costs & Frictions", "Brokerage commissions, custody fees, and transaction charges"),
-    ]
-    has_income = any(len(tables.get(k, [])) > 1 for k, _, _ in income_sections)
-    if has_income:
-        story.append(PageBreak())
-        for idx, (sec_key, sec_title, sec_desc) in enumerate(income_sections):
-            rows = tables.get(sec_key, [])
-            if not rows or len(rows) <= 1:
-                continue
-            if idx > 0:
-                story.append(Spacer(1, 10))
-            sec_elements = [
-                section_header_flowable(sec_title, sec_desc),
-                Spacer(1, 3),
-            ]
-            tbl, count = build_custom_table(sec_key, rows, max_rows=25)
-            if tbl:
-                sec_elements.append(tbl)
-            if count > 25:
-                sec_elements.append(Spacer(1, 2))
-                sec_elements.append(Paragraph(f"Showing first 25 rows of {count:,} records. Use XLSX for complete table.", s_sec_desc))
-            story.append(KeepTogether(sec_elements))
-
-    # Chapter 5: Expenses (if present)
-    expense_sections = [
-        ("Expense Categories", "Expense Categories & Cash Flow", "Categorized personal spending outflows and category distribution"),
-        ("Expense Credits", "Expense Credits & Reimbursements", "Inflowing refunds, credits, and spending reversals"),
-        ("Expense Rows", "Expense Transactions Log", "Recent categorized banking and card expense movements"),
-    ]
-    has_expense = any(len(tables.get(k, [])) > 1 for k, _, _ in expense_sections)
-    if has_expense:
-        story.append(PageBreak())
-        for idx, (sec_key, sec_title, sec_desc) in enumerate(expense_sections):
-            rows = tables.get(sec_key, [])
-            if not rows or len(rows) <= 1:
-                continue
-            if idx > 0:
-                story.append(Spacer(1, 10))
-            sec_elements = [
-                section_header_flowable(sec_title, sec_desc),
-                Spacer(1, 3),
-            ]
-            tbl, count = build_custom_table(sec_key, rows, max_rows=25)
-            if tbl:
-                sec_elements.append(tbl)
-            if count > 25:
-                sec_elements.append(Spacer(1, 2))
-                sec_elements.append(Paragraph(f"Showing first 25 rows of {count:,} records. Use XLSX for complete table.", s_sec_desc))
-            story.append(KeepTogether(sec_elements))
-
-    doc.build(story, canvasmaker=NumberedCanvas)
-    output.seek(0)
-    return output
+    if kind == "full":
+        report["household"] = report_household(payload.get("expenses") or {}, export_window_start(end, period, custom_start))
+    return report
 
 
 def export_filename(person: str, period: str, fmt: str) -> str:
@@ -12270,6 +12112,12 @@ def api_export():
     fmt = (request.args.get("format") or "xlsx").strip().lower()
     if fmt not in {"xlsx", "pdf"}:
         return jsonify({"error": "Unsupported export format. Use xlsx or pdf."}), 400
+    report_kind = (request.args.get("report") or "full").strip().lower()
+    if report_kind not in REPORT_KINDS:
+        return jsonify({"error": "Unsupported report. Use full, share or tax."}), 400
+    language = (request.args.get("lang") or "en").strip().lower()
+    if language not in pdf_report.LANGUAGES:
+        language = "en"
     person = request.args.get("person", PRIMARY_PORTFOLIO_ID)
     berkshire_mode = normalize_berkshire_mode(request.args.get("berkshire", "stock"))
     proxy_mode = normalize_proxy_mode(request.args.get("proxy", DEFAULT_PROXY_MODE))
@@ -12293,25 +12141,28 @@ def api_export():
         )
         payload = {**payload, "expenses": personal_expenses_payload(configured_portfolio_id(person))}
         payload = cash_coverage_disclosure(payload, configured_portfolio_id(person))
-        context_rows = dashboard_export_context(
-            payload,
-            person,
-            berkshire_mode,
-            proxy_mode,
-            broker,
-            live_only,
-            period,
-            custom_start,
-        )
-        tables = build_export_tables(payload, context_rows, period, custom_start)
-        filename = export_filename(person, period, fmt)
+        filename = export_filename(person, period if fmt == "xlsx" or report_kind == "full" else f"{period}-{report_kind}", fmt)
         if fmt == "xlsx":
-            output = build_xlsx_export(tables)
+            context_rows = dashboard_export_context(
+                payload,
+                person,
+                berkshire_mode,
+                proxy_mode,
+                broker,
+                live_only,
+                period,
+                custom_start,
+            )
+            output = build_xlsx_export(build_export_tables(payload, context_rows, period, custom_start))
             return send_file(output, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=filename)
-        output = build_pdf_export(
-            tables,
-            f"Portfolio Report - {payload.get('person_name') or person} - {export_period_label(period, custom_start)}",
-            payload=payload,
+        output = pdf_report.render(
+            build_portfolio_report(payload, report_kind, period, custom_start, {
+                "broker": broker,
+                "live_only": live_only == "on",
+                "berkshire_lookthrough": berkshire_mode == "lookthrough",
+                "proxy": proxy_mode == "on",
+            }),
+            language,
         )
         return send_file(output, mimetype="application/pdf", as_attachment=True, download_name=filename)
     except Exception as exc:

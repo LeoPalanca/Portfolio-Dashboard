@@ -2619,11 +2619,16 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
     }
     function exportDashboard() {
       const formatEl = document.getElementById("export-format");
-      const format = formatEl ? formatEl.value : "pdf";
+      // "pdf", "pdf-share" and "pdf-tax" are the three PDF reports; "xlsx" every row.
+      const [format, report] = (formatEl ? formatEl.value : "pdf").split("-");
       const params = currentQueryParams();
       params.set("period", selectedPeriod);
       if (selectedPeriod === "custom") params.set("period_start", customPeriodStart());
       params.set("format", format);
+      if (format === "pdf") {
+        params.set("report", report || "full");
+        params.set("lang", (window.I18N && window.I18N.language) || "en");
+      }
       window.location.href = `/api/export?${params.toString()}`;
     }
     function renderDividends(dividends) {

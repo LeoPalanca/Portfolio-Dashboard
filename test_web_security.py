@@ -17,6 +17,7 @@ from flask import Flask
 from openpyxl import load_workbook
 
 import app
+from src.portfolio_dashboard import pdf_report
 from src.portfolio_dashboard.web_security import (
     CONTENT_SECURITY_POLICY,
     configured_trusted_hosts,
@@ -158,10 +159,12 @@ class ExportSanitizingTest(unittest.TestCase):
             requested.append(name)
             raise OSError("network disabled in tests")
 
-        tables = {"Holdings": [["Asset", "Value"], ['Fund <img src="http://169.254.169.254/x.png"/>', 10]]}
+        name = 'Fund <img src="http://169.254.169.254/x.png"/>'
+        report = {"kind": "full", "person_name": name, "holdings": [{"asset": name, "symbol": name, "brokers": [name], "value": 10.0, "weight": 100.0}],
+                  "allocation": {"brokers": [{"name": name, "value": 10.0, "weight": 100.0}]}}
         # A rejected image may abort the PDF; it must never be fetched.
         with patch.object(reportlab_utils, "rlUrlRead", record), contextlib.suppress(OSError, ValueError):
-            app.build_pdf_export(tables, "Report")
+            pdf_report.render(report, "en")
         self.assertEqual(requested, [])
 
 
