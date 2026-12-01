@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.25.1 — 2026-12-01
+
+- **One PDF report for every installation.** A report layout (summary cards, filter strip, section headers, page numbers) lived only in the local copy of one installation, so any change to the export stopped updates there. It is now in the repository as it was, with no change in what it shows, so the next release can rebuild the report for every installation.
+
 ## 0.25.0 — 2026-11-30
 
 - **The dashboard speaks Italian.** Settings has a Language choice: English or Italiano. It is kept on the device; without a choice the browser's language decides.

@@ -9266,37 +9266,154 @@ def build_xlsx_export(tables: dict[str, list[list[Any]]]) -> io.BytesIO:
     return output
 
 
-def build_pdf_export(tables: dict[str, list[list[Any]]], title: str) -> io.BytesIO:
+def build_pdf_export(
+    tables: dict[str, list[list[Any]]],
+    title: str,
+    payload: dict[str, Any] | None = None,
+) -> io.BytesIO:
     from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.pdfgen import canvas
+    from reportlab.platypus import (
+        HRFlowable,
+        KeepTogether,
+        PageBreak,
+        Paragraph,
+        SimpleDocTemplate,
+        Spacer,
+        Table,
+        TableStyle,
+    )
+
+    class NumberedCanvas(canvas.Canvas):
+        """Two-pass canvas to dynamically compute and draw total page count, running header, and footer."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._saved_page_states: list[dict[str, Any]] = []
+
+        def showPage(self) -> None:
+            self._saved_page_states.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self) -> None:
+            num_pages = len(self._saved_page_states)
+            for state in self._saved_page_states:
+                self.__dict__.update(state)
+                self.draw_decorations(num_pages)
+                super().showPage()
+            super().save()
+
+        def draw_decorations(self, page_count: int) -> None:
+            self.saveState()
+            page_w, page_h = landscape(A4)
+            margin = 28
+
+            # Running Header on pages > 1
+            if self._pageNumber > 1:
+                self.setFont("Helvetica-Bold", 7)
+                self.setFillColor(colors.HexColor("#2563EB"))
+                self.drawString(margin, page_h - 18, "PORTFOLIO DASHBOARD")
+
+                self.setFont("Helvetica", 7)
+                self.setFillColor(colors.HexColor("#64748B"))
+                self.drawString(margin + 110, page_h - 18, "•   Executive Portfolio Report")
+
+                self.drawRightString(page_w - margin, page_h - 18, date.today().strftime("%d %b %Y"))
+
+                # Hairline header rule
+                self.setStrokeColor(colors.HexColor("#E2E8F0"))
+                self.setLineWidth(0.5)
+                self.line(margin, page_h - 22, page_w - margin, page_h - 22)
+
+            # Running Footer on all pages
+            self.setFont("Helvetica", 7)
+            self.setFillColor(colors.HexColor("#64748B"))
+            self.drawString(margin, 14, "Generated locally by Portfolio Dashboard   •   Confidential Financial Report")
+
+            page_str = f"Page {self._pageNumber} of {page_count}"
+            self.drawRightString(page_w - margin, 14, page_str)
+
+            # Hairline footer rule
+            self.setStrokeColor(colors.HexColor("#E2E8F0"))
+            self.setLineWidth(0.5)
+            self.line(margin, 22, page_w - margin, 22)
+
+            self.restoreState()
 
     output = io.BytesIO()
-    doc = SimpleDocTemplate(output, pagesize=landscape(A4), rightMargin=24, leftMargin=24, topMargin=24, bottomMargin=24)
-    styles = getSampleStyleSheet()
-    body = ParagraphStyle("ExportBody", parent=styles["BodyText"], fontSize=7, leading=8.5)
-    header = ParagraphStyle("ExportHeader", parent=styles["BodyText"], fontSize=7, leading=8.5, textColor=colors.white, fontName="Helvetica-Bold")
-    positive = ParagraphStyle("ExportPositive", parent=body, textColor=colors.HexColor("#047857"), fontName="Helvetica-Bold")
-    negative = ParagraphStyle("ExportNegative", parent=body, textColor=colors.HexColor("#B91C1C"), fontName="Helvetica-Bold")
-    small = ParagraphStyle("ExportSmall", parent=styles["BodyText"], fontSize=8, leading=10, textColor=colors.HexColor("#4B5563"))
-    card_label = ParagraphStyle("ExportCardLabel", parent=styles["BodyText"], fontSize=7, leading=8.5, textColor=colors.HexColor("#6B7280"))
-    card_value = ParagraphStyle("ExportCardValue", parent=styles["BodyText"], fontSize=13, leading=15, textColor=colors.HexColor("#111827"), fontName="Helvetica-Bold")
+    PAGE_W, PAGE_H = landscape(A4)
+    MARGIN = 28
+    PRINT_W = PAGE_W - 2 * MARGIN
 
-    def text(value: Any) -> str:
+    doc = SimpleDocTemplate(
+        output,
+        pagesize=landscape(A4),
+        rightMargin=MARGIN,
+        leftMargin=MARGIN,
+        topMargin=26,
+        bottomMargin=26,
+    )
+
+    styles = getSampleStyleSheet()
+
+    # Brand Colors matching design-tokens.md
+    C_TEXT_DARK = colors.HexColor("#0F172A")    # slate-900
+    C_TEXT_BODY = colors.HexColor("#1E293B")    # slate-800
+    C_TEXT_MUTED = colors.HexColor("#64748B")   # slate-500
+    C_TEXT_SUBTLE = colors.HexColor("#94A3B8")  # slate-400
+    C_ACCENT = colors.HexColor("#2563EB")       # blue-600
+    C_POSITIVE = colors.HexColor("#047857")     # emerald-700
+    C_NEGATIVE = colors.HexColor("#DC2626")     # red-600
+    C_HDR_BG = colors.HexColor("#1E293B")       # slate-800
+    C_ZEBRA = colors.HexColor("#F8FAFC")        # slate-50
+    C_CARD_BG = colors.HexColor("#F8FAFC")      # slate-50
+    C_CARD_BORDER = colors.HexColor("#E2E8F0")  # slate-200
+    C_GRID = colors.HexColor("#E2E8F0")         # slate-200
+
+    # Typography hierarchy
+    s_brand = ParagraphStyle("RptBrand", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=C_ACCENT)
+    s_title = ParagraphStyle("RptTitle", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=15, leading=18, textColor=C_TEXT_DARK)
+    s_sub = ParagraphStyle("RptSub", parent=styles["BodyText"], fontName="Helvetica", fontSize=8, leading=10, textColor=C_TEXT_MUTED)
+    s_meta = ParagraphStyle("RptMeta", parent=styles["BodyText"], fontName="Helvetica", fontSize=7, leading=9, textColor=C_TEXT_MUTED, alignment=TA_RIGHT)
+    s_meta_bold = ParagraphStyle("RptMetaB", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=7, leading=9, textColor=C_TEXT_DARK, alignment=TA_RIGHT)
+
+    # KPI Card Styles
+    s_card_lbl = ParagraphStyle("CardLbl", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_TEXT_MUTED)
+    s_card_val = ParagraphStyle("CardVal", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=12.5, leading=14.5, textColor=C_TEXT_DARK)
+    s_card_val_pos = ParagraphStyle("CardValPos", parent=s_card_val, textColor=C_POSITIVE)
+    s_card_val_neg = ParagraphStyle("CardValNeg", parent=s_card_val, textColor=C_NEGATIVE)
+    s_card_sub = ParagraphStyle("CardSub", parent=styles["BodyText"], fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_SUBTLE)
+
+    # Scope/Filter pill styles
+    s_scope_lbl = ParagraphStyle("ScopeLbl", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=6, leading=7.5, textColor=C_TEXT_MUTED)
+    s_scope_val = ParagraphStyle("ScopeVal", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=7, leading=8.5, textColor=C_TEXT_BODY)
+
+    # Section Headers
+    s_sec_hdr = ParagraphStyle("SecHdr", parent=styles["BodyText"], fontName="Helvetica-Bold", fontSize=10, leading=12, textColor=C_TEXT_DARK)
+    s_sec_desc = ParagraphStyle("SecDesc", parent=styles["BodyText"], fontName="Helvetica", fontSize=7, leading=8.5, textColor=C_TEXT_MUTED)
+
+    # Table styles
+    th_l = ParagraphStyle("THL", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=colors.white, alignment=TA_LEFT)
+    th_c = ParagraphStyle("THC", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=colors.white, alignment=TA_CENTER)
+    th_r = ParagraphStyle("THR", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=colors.white, alignment=TA_RIGHT)
+
+    td_l = ParagraphStyle("TDL", fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_BODY, alignment=TA_LEFT)
+    td_l_bold = ParagraphStyle("TDLB", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_TEXT_DARK, alignment=TA_LEFT)
+    td_c = ParagraphStyle("TDC", fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_MUTED, alignment=TA_CENTER)
+    td_r = ParagraphStyle("TDR", fontName="Helvetica", fontSize=6.5, leading=8, textColor=C_TEXT_BODY, alignment=TA_RIGHT)
+    td_r_bold = ParagraphStyle("TDRB", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_TEXT_DARK, alignment=TA_RIGHT)
+    td_pos = ParagraphStyle("TDPos", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_POSITIVE, alignment=TA_RIGHT)
+    td_neg = ParagraphStyle("TDNeg", fontName="Helvetica-Bold", fontSize=6.5, leading=8, textColor=C_NEGATIVE, alignment=TA_RIGHT)
+
+    def esc(value: Any) -> str:
         raw = "" if value is None else str(value)
         return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    def overview_dict() -> dict[str, Any]:
-        rows = tables.get("Overview", [])
-        return {str(row[0]): row[1] for row in rows[1:] if len(row) >= 2}
-
-    def is_positive_negative_column(label: str) -> bool:
-        label_l = label.lower()
-        return any(token in label_l for token in ["p/l", "return", "net eur", "amount eur"])
-
-    def numeric_value(value: Any) -> float | None:
-        if isinstance(value, (int, float)):
+    def num_val(value: Any) -> float | None:
+        if isinstance(value, (int, float, Decimal)):
             return float(value)
         if isinstance(value, str):
             cleaned = re.sub(r"[^0-9.\-]", "", value)
@@ -9307,130 +9424,570 @@ def build_pdf_export(tables: dict[str, list[list[Any]]], title: str) -> io.Bytes
                     return None
         return None
 
-    def table_for(section: str, rows: list[list[Any]]) -> Table | None:
-        if not rows:
-            return None
-        headers = [str(item) for item in rows[0]]
-        data_rows = rows[1:]
-        if not data_rows:
-            data_rows = [["No data available for this selection.", *["" for _ in headers[1:]]]]
-        display_rows = [headers, *data_rows[:30]]
-        if section in {"Holdings", "Distribution"} and display_rows and headers and headers[0] == "Asset":
-            display_rows = [display_rows[0], *[[asset_cell_html(row), *row[1:]] for row in display_rows[1:]]]
-        cell_rows = []
-        for ridx, row in enumerate(display_rows):
-            cells = []
-            for cidx, cell in enumerate(row):
-                style = header if ridx == 0 else body
-                if ridx > 0 and is_positive_negative_column(headers[cidx]):
-                    value = numeric_value(cell)
-                    if value is not None and value > 0:
-                        style = positive
-                    elif value is not None and value < 0:
-                        style = negative
-                rendered = str(cell) if ridx > 0 and section in {"Holdings", "Distribution"} and cidx == 0 else text(cell)
-                cells.append(Paragraph(rendered, style))
-            cell_rows.append(cells)
-        table = Table(cell_rows, repeatRows=1)
-        table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#111827")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#D1D5DB")),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAFB")]),
-            ("FONTSIZE", (0, 0), (-1, -1), 7),
-            ("LEFTPADDING", (0, 0), (-1, -1), 4),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-        ]))
-        for cidx, label in enumerate(headers):
-            if is_positive_negative_column(label):
-                for ridx, row in enumerate(display_rows[1:], start=1):
-                    value = numeric_value(row[cidx]) if cidx < len(row) else None
-                    if value is None or value == 0:
-                        continue
-                    table.setStyle(TableStyle([("TEXTCOLOR", (cidx, ridx), (cidx, ridx), colors.HexColor("#047857" if value > 0 else "#B91C1C"))]))
-        return table
+    def fmt_eur(value: Any, show_sign: bool = False) -> str:
+        n = num_val(value)
+        if n is None:
+            return esc(value)
+        sign_str = "+" if (show_sign and n > 0) else ("-" if n < 0 else "")
+        abs_n = abs(n)
+        return f"{sign_str}€ {abs_n:,.2f}"
 
-    def asset_cell_html(row: list[Any]) -> str:
-        ticker = ""
-        if len(row) > 3 and str(row[3] or "").strip():
-            ticker = str(row[3]).strip()
-        elif len(row) > 1 and str(row[1] or "").strip():
-            ticker = str(row[1]).strip()
-        source = ticker or (str(row[0]) if row else "")
-        letters = re.sub(r"[^A-Za-z0-9]", "", source.upper())[:3]
-        badge = letters or "ETF"
-        asset = text(row[0] if row else "")
-        return f'<font color="#2563EB"><b>[{text(badge)}]</b></font> {asset}'
+    def fmt_pct(value: Any, show_sign: bool = True) -> str:
+        n = num_val(value)
+        if n is None:
+            return esc(value)
+        sign_str = "+" if (show_sign and n > 0) else ("-" if n < 0 else "")
+        abs_n = abs(n)
+        return f"{sign_str}{abs_n:.2f}%"
+
+    def fmt_qty(value: Any) -> str:
+        n = num_val(value)
+        if n is None:
+            return esc(value)
+        if abs(n - round(n)) < 1e-6:
+            return f"{int(round(n)):,}"
+        if abs(n) < 0.01:
+            return f"{n:.6f}".rstrip("0").rstrip(".")
+        return f"{n:,.4f}".rstrip("0").rstrip(".")
+
+    def overview_dict() -> dict[str, Any]:
+        rows = tables.get("Overview", [])
+        return {str(row[0]): row[1] for row in rows[1:] if len(row) >= 2}
 
     overview = overview_dict()
-    card_fields = [
-        ("Market value EUR", overview.get("Market value EUR")),
-        ("Return %", overview.get("Return %")),
-        ("Unrealized P/L EUR", overview.get("Unrealized P/L EUR")),
-        ("Net contributions EUR", overview.get("Net contributions EUR")),
-    ]
-    story = [Paragraph(title, styles["Title"]), Spacer(1, 8)]
-    story.append(Paragraph(f"Generated at {text(overview.get('Generated at', '-'))}", small))
-    story.append(Spacer(1, 12))
-    cards = Table([[
-        [Paragraph(text(label), card_label), Paragraph(text(value), card_value)]
-        for label, value in card_fields
-    ]], colWidths=[doc.width / 4 - 8] * 4)
-    cards.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F3F4F6")),
-        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#D1D5DB")),
-        ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.white),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 10),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-    ]))
-    story.append(cards)
-    story.append(Spacer(1, 14))
-    toggles = [
-        ["Person", overview.get("Person")],
-        ["Window", overview.get("Window")],
-        ["Broker", overview.get("Broker")],
-        ["Berkshire", overview.get("Berkshire mode")],
-        ["Composition", overview.get("Proxy mode")],
-        ["Assets", overview.get("Live filter")],
-        ["Vs MSCI World", overview.get("Vs MSCI World")],
-        ["Vs inflation", overview.get("Vs inflation")],
-    ]
-    toggle_table = Table([[Paragraph(text(k), header), Paragraph(text(v), body)] for k, v in toggles], colWidths=[90, 220])
-    toggle_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#111827")),
-        ("TEXTCOLOR", (0, 0), (0, -1), colors.white),
-        ("BACKGROUND", (1, 0), (1, -1), colors.HexColor("#EEF2FF")),
-        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#CBD5E1")),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-    ]))
-    story.append(Paragraph("Active dashboard toggles", styles["Heading2"]))
-    story.append(toggle_table)
-    story.append(Spacer(1, 12))
-    overview_table = table_for("Overview", tables.get("Overview", []))
-    if overview_table:
-        story.append(Paragraph("Report overview", styles["Heading2"]))
-        story.append(overview_table)
+    person_name = str(overview.get("Person") or "Portfolio")
+    window_name = str(overview.get("Window") or "All time")
+    gen_time = str(overview.get("Generated at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
-    for section, rows in tables.items():
-        if section == "Overview":
-            continue
+    story: list[Any] = []
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 1. HEADER BANNER (Page 1)
+    # ─────────────────────────────────────────────────────────────────────────
+    header_left = [
+        Paragraph("PORTFOLIO DASHBOARD", s_brand),
+        Spacer(1, 1),
+        Paragraph("Executive Portfolio Report", s_title),
+        Spacer(1, 1),
+        Paragraph(f"<b>Portfolio:</b> {esc(person_name)}   •   <b>Window:</b> {esc(window_name)}", s_sub),
+    ]
+
+    header_right = [
+        Paragraph(f"<b>Generated:</b> {esc(gen_time)}", s_meta_bold),
+        Spacer(1, 1),
+        Paragraph("<b>Status:</b> Official Statement Ingest", s_meta),
+        Spacer(1, 1),
+        Paragraph("<b>Currency:</b> EUR (€) Normalized", s_meta),
+    ]
+
+    header_table = Table([[header_left, header_right]], colWidths=[PRINT_W * 0.65, PRINT_W * 0.35])
+    header_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 4))
+
+    # Accent Bar
+    story.append(HRFlowable(width="100%", thickness=1.5, color=C_ACCENT, spaceBefore=1, spaceAfter=6))
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 2. EXECUTIVE KPI CARDS (6 Cards)
+    # ─────────────────────────────────────────────────────────────────────────
+    mv_num = num_val(overview.get("Market value EUR"))
+    ret_num = num_val(overview.get("Return %"))
+    upl_num = num_val(overview.get("Unrealized P/L EUR"))
+    rpl_num = num_val(overview.get("Realized P/L EUR"))
+    net_num = num_val(overview.get("Net contributions EUR"))
+    priced_cnt = overview.get("Priced assets", 0)
+    unpriced_cnt = overview.get("Unpriced assets", 0)
+
+    card_defs = [
+        {"label": "MARKET VALUE", "val": fmt_eur(mv_num) if mv_num is not None else "-", "style": s_card_val, "sub": "Current portfolio valuation"},
+        {"label": "TOTAL RETURN", "val": fmt_pct(ret_num) if ret_num is not None else "-", "style": s_card_val_pos if (ret_num or 0) >= 0 else s_card_val_neg, "sub": "Gain on invested capital"},
+        {"label": "UNREALIZED P/L", "val": fmt_eur(upl_num, show_sign=True) if upl_num is not None else "-", "style": s_card_val_pos if (upl_num or 0) >= 0 else s_card_val_neg, "sub": "Open positions gain/loss"},
+        {"label": "REALIZED P/L", "val": fmt_eur(rpl_num, show_sign=True) if rpl_num is not None else "-", "style": s_card_val_pos if (rpl_num or 0) >= 0 else s_card_val_neg, "sub": "Closed positions gain/loss"},
+        {"label": "NET CONTRIBUTIONS", "val": fmt_eur(net_num) if net_num is not None else "-", "style": s_card_val, "sub": "Total deposited capital"},
+        {"label": "TRACKED ASSETS", "val": f"{priced_cnt} Priced", "style": s_card_val, "sub": f"{unpriced_cnt} unpriced" if unpriced_cnt else "100% price coverage"},
+    ]
+
+    card_cells = []
+    for c in card_defs:
+        card_cells.append([
+            Paragraph(str(c["label"]), s_card_lbl),
+            Spacer(1, 1),
+            Paragraph(str(c["val"]), c["style"]),  # type: ignore[arg-type]
+            Spacer(1, 1),
+            Paragraph(str(c["sub"]), s_card_sub),
+        ])
+
+    cards_table = Table([card_cells], colWidths=[PRINT_W / 6.0] * 6)
+    cards_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), C_CARD_BG),
+        ("BOX", (0, 0), (-1, -1), 0.5, C_CARD_BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, C_CARD_BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(cards_table)
+    story.append(Spacer(1, 6))
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 3. ACTIVE FILTERS STRIP
+    # ─────────────────────────────────────────────────────────────────────────
+    scope_items = [
+        ("PORTFOLIO", person_name),
+        ("TIMEFRAME", window_name),
+        ("BROKER", str(overview.get("Broker") or "All")),
+        ("BERKSHIRE", "13F Look-through" if str(overview.get("Berkshire mode")) == "lookthrough" else "Stock"),
+        ("COMPOSITION", "Proxy Gaps On" if str(overview.get("Proxy mode")) == "on" else "Official Only"),
+        ("FILTER", str(overview.get("Live filter") or "All Assets")),
+    ]
+
+    scope_cells = []
+    for lbl, val in scope_items:
+        scope_cells.append([
+            Paragraph(lbl, s_scope_lbl),
+            Spacer(1, 1),
+            Paragraph(esc(val), s_scope_val),
+        ])
+
+    scope_table = Table([scope_cells], colWidths=[PRINT_W / 6.0] * 6)
+    scope_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F1F5F9")),
+        ("BOX", (0, 0), (-1, -1), 0.5, C_GRID),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, C_GRID),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    story.append(scope_table)
+    story.append(Spacer(1, 8))
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 4. SECTION HEADER HELPER
+    # ─────────────────────────────────────────────────────────────────────────
+    def section_header_flowable(sec_title: str, sec_desc: str) -> Table:
+        badge = Table([[""]], colWidths=[3], rowHeights=[12])
+        badge.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), C_ACCENT),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        title_block = [
+            Paragraph(sec_title, s_sec_hdr),
+            Spacer(1, 1),
+            Paragraph(sec_desc, s_sec_desc),
+        ]
+        t = Table([[badge, title_block]], colWidths=[7, PRINT_W - 7])
+        t.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        return t
+
+    def asset_badge_html(asset_name: str, asset_type: str = "", symbol: str = "", isin: str = "") -> str:
+        badge_text = symbol or ""
+        if not badge_text and isin:
+            badge_text = isin[:4]
+        if not badge_text:
+            cleaned = re.sub(r"[^A-Za-z0-9]", "", asset_name.upper())
+            badge_text = cleaned[:4] or "ASSET"
+
+        badge_color = "#2563EB"
+        type_l = asset_type.upper()
+        if "ETF" in type_l:
+            badge_color = "#2563EB"
+        elif "STOCK" in type_l or "EQUITY" in type_l:
+            badge_color = "#6D28D9"
+        elif "CRYPTO" in type_l:
+            badge_color = "#B45309"
+        elif "CUR" in type_l or "CASH" in type_l:
+            badge_color = "#0F766E"
+
+        return f'<font color="{badge_color}"><b>[{esc(badge_text)}]</b></font> {esc(asset_name)}'
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5. TABLE BUILDER
+    # ─────────────────────────────────────────────────────────────────────────
+    def build_custom_table(
+        section_name: str,
+        rows: list[list[Any]],
+        max_rows: int = 30,
+    ) -> tuple[Table | None, int]:
+        if not rows:
+            return None, 0
+
+        headers = [str(h) for h in rows[0]]
+        data_rows = rows[1:]
+        total_data_count = len(data_rows)
+        if not data_rows:
+            data_rows = [["No data available for this selection.", *["" for _ in headers[1:]]]]
+
+        display_data = data_rows[:max_rows]
+
+        col_widths: list[float] = []
+        alignments: list[str] = []
+
+        if section_name == "Benchmark Comparison":
+            col_widths = [326, 180, 280]
+            alignments = ["L", "R", "L"]
+        elif section_name == "Holdings":
+            col_widths = [161, 42, 82, 55, 45, 50, 42, 75, 65, 65, 54, 50]
+            alignments = ["L", "C", "C", "C", "R", "R", "C", "R", "R", "R", "R", "C"]
+        elif section_name == "Distribution":
+            col_widths = [436, 90, 130, 130]
+            alignments = ["L", "C", "R", "R"]
+        elif section_name in {"Sectors", "Geographies", "Asset Classes"}:
+            col_widths = [466, 160, 160]
+            alignments = ["L", "R", "R"]
+        elif section_name == "Missing Composition":
+            col_widths = [416, 130, 120, 120]
+            alignments = ["L", "C", "R", "C"]
+        elif section_name == "Dividends Yearly":
+            col_widths = [136, 130, 170, 170, 180]
+            alignments = ["L", "R", "R", "R", "R"]
+        elif section_name == "Dividends Payments":
+            col_widths = [70, 90, 246, 90, 95, 95, 100]
+            alignments = ["C", "C", "L", "C", "R", "R", "R"]
+        elif section_name == "Contributions":
+            col_widths = [126, 220, 220, 220]
+            alignments = ["C", "R", "R", "R"]
+        elif section_name == "Frictions":
+            col_widths = [70, 90, 95, 431, 100]
+            alignments = ["C", "C", "C", "L", "R"]
+        elif section_name == "Expense Categories":
+            col_widths = [386, 100, 150, 150]
+            alignments = ["L", "R", "R", "R"]
+        elif section_name == "Expense Rows":
+            col_widths = [55, 65, 110, 124, 45, 75, 75, 65, 42, 65, 65]
+            alignments = ["C", "C", "L", "L", "C", "L", "L", "R", "C", "R", "C"]
+        elif section_name == "Expense Credits":
+            col_widths = [65, 70, 130, 154, 90, 90, 75, 42, 70]
+            alignments = ["C", "C", "L", "L", "L", "L", "R", "C", "R"]
+        else:
+            col_count = len(headers)
+            w = PRINT_W / max(1, col_count)
+            col_widths = [w] * col_count
+            alignments = ["L"] * col_count
+
+        table_cells = []
+
+        # 1. Header row
+        hdr_row = []
+        for cidx, h_text in enumerate(headers):
+            align = alignments[cidx] if cidx < len(alignments) else "L"
+            h_style = th_c if align == "C" else (th_r if align == "R" else th_l)
+            hdr_row.append(Paragraph(esc(h_text), h_style))
+        table_cells.append(hdr_row)
+
+        # 2. Data rows
+        for ridx, row in enumerate(display_data):
+            cell_row = []
+            for cidx, cell in enumerate(row):
+                h_name = headers[cidx] if cidx < len(headers) else ""
+                align = alignments[cidx] if cidx < len(alignments) else "L"
+                val_num = num_val(cell)
+
+                if section_name == "Holdings":
+                    if cidx == 0:
+                        asset_type = str(row[1]) if len(row) > 1 else ""
+                        symbol = str(row[3]) if len(row) > 3 else ""
+                        isin = str(row[2]) if len(row) > 2 else ""
+                        html_text = asset_badge_html(str(cell), asset_type, symbol, isin)
+                        cell_row.append(Paragraph(html_text, td_l))
+                        continue
+                    elif cidx in {7, 8}:
+                        formatted = fmt_eur(val_num)
+                        cell_row.append(Paragraph(formatted, td_r_bold if cidx == 7 else td_r))
+                        continue
+                    elif cidx == 9:
+                        formatted = fmt_eur(val_num, show_sign=True)
+                        st = td_pos if (val_num or 0) >= 0 else td_neg
+                        cell_row.append(Paragraph(formatted, st))
+                        continue
+                    elif cidx == 10:
+                        formatted = fmt_pct(val_num)
+                        st = td_pos if (val_num or 0) >= 0 else td_neg
+                        cell_row.append(Paragraph(formatted, st))
+                        continue
+                    elif cidx == 4:
+                        cell_row.append(Paragraph(fmt_qty(val_num), td_r))
+                        continue
+                    elif cidx == 5:
+                        cell_row.append(Paragraph(f"{val_num:,.2f}" if val_num is not None else esc(cell), td_r))
+                        continue
+                    elif cidx == 11:
+                        st_txt = str(cell or "").capitalize()
+                        color_hex = "#047857" if st_txt == "Priced" else ("#64748B" if st_txt == "Closed" else "#B45309")
+                        cell_row.append(Paragraph(f'<font color="{color_hex}"><b>{esc(st_txt)}</b></font>', td_c))
+                        continue
+
+                elif section_name == "Benchmark Comparison":
+                    if cidx == 1:
+                        formatted = fmt_pct(val_num)
+                        st = td_pos if (val_num or 0) >= 0 else td_neg
+                        cell_row.append(Paragraph(formatted, st))
+                        continue
+                    elif cidx == 2:
+                        txt = str(cell or "")
+                        if "Outperformance" in txt or "Real gain" in txt:
+                            cell_row.append(Paragraph(f'<b><font color="#047857">● {esc(txt)}</font></b>', td_l))
+                        elif "Underperformance" in txt or "Real loss" in txt:
+                            cell_row.append(Paragraph(f'<b><font color="#DC2626">● {esc(txt)}</font></b>', td_l))
+                        else:
+                            cell_row.append(Paragraph(esc(txt), td_l))
+                        continue
+
+                elif section_name == "Distribution":
+                    if cidx == 0:
+                        ticker = str(row[1]) if len(row) > 1 else ""
+                        html_text = f'<font color="#2563EB"><b>[{esc(ticker or "HOLD")}]</b></font> {esc(cell)}'
+                        cell_row.append(Paragraph(html_text, td_l))
+                        continue
+                    elif cidx == 2:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
+                        continue
+                    elif cidx == 3:
+                        cell_row.append(Paragraph(fmt_pct(val_num, show_sign=False), td_r))
+                        continue
+
+                elif section_name in {"Sectors", "Geographies", "Asset Classes"}:
+                    if cidx == 1:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
+                        continue
+                    elif cidx == 2:
+                        cell_row.append(Paragraph(fmt_pct(val_num, show_sign=False), td_r))
+                        continue
+
+                elif section_name == "Missing Composition":
+                    if cidx == 2:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
+                        continue
+                    elif cidx == 3:
+                        st_txt = str(cell or "").replace("_", " ").title()
+                        cell_row.append(Paragraph(f'<font color="#B45309"><b>{esc(st_txt)}</b></font>', td_c))
+                        continue
+
+                elif section_name == "Dividends Yearly":
+                    if cidx in {2, 4}:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_pos if cidx == 2 else td_r_bold))
+                        continue
+                    elif cidx == 3:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r))
+                        continue
+
+                elif section_name == "Dividends Payments":
+                    if cidx in {4, 6}:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold if cidx == 4 else td_r))
+                        continue
+                    elif cidx == 5:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r))
+                        continue
+
+                elif section_name == "Contributions":
+                    if cidx in {1, 2}:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r))
+                        continue
+                    elif cidx == 3:
+                        cell_row.append(Paragraph(fmt_eur(val_num, show_sign=True), td_r_bold))
+                        continue
+
+                elif section_name == "Frictions":
+                    if cidx == 2:
+                        raw_type = str(cell or "").replace("_", " ").title()
+                        cell_row.append(Paragraph(esc(raw_type), td_c))
+                        continue
+                    elif cidx == 4:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_neg))
+                        continue
+
+                elif section_name == "Expense Categories":
+                    if cidx == 2:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
+                        continue
+                    elif cidx == 3:
+                        cell_row.append(Paragraph(fmt_pct(val_num, show_sign=False), td_r))
+                        continue
+
+                elif section_name in {"Expense Rows", "Expense Credits"}:
+                    if "Amount EUR" in h_name:
+                        cell_row.append(Paragraph(fmt_eur(val_num), td_r_bold))
+                        continue
+                    elif h_name == "Flow kind":
+                        flow_str = str(cell or "").capitalize()
+                        f_color = "#047857" if flow_str == "Income" else "#334155"
+                        cell_row.append(Paragraph(f'<font color="{f_color}"><b>{esc(flow_str)}</b></font>', td_c))
+                        continue
+                    elif h_name == "Confidence" and val_num is not None:
+                        cell_row.append(Paragraph(f"{int(round(val_num * 100))}%", td_c))
+                        continue
+                    elif h_name == "Native amount" and val_num is not None:
+                        cell_row.append(Paragraph(f"{val_num:,.2f}", td_r))
+                        continue
+
+                cell_style = td_c if align == "C" else (td_r if align == "R" else td_l)
+                cell_row.append(Paragraph(esc(cell), cell_style))
+            table_cells.append(cell_row)
+
+        table = Table(table_cells, colWidths=col_widths, repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), C_HDR_BG),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, C_ZEBRA]),
+            ("GRID", (0, 0), (-1, -1), 0.3, C_GRID),
+            ("TOPPADDING", (0, 0), (-1, 0), 3.5),
+            ("BOTTOMPADDING", (0, 0), (-1, 0), 3.5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4.5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4.5),
+            ("TOPPADDING", (0, 1), (-1, -1), 2.5),
+            ("BOTTOMPADDING", (0, 1), (-1, -1), 2.5),
+        ]))
+        return table, total_data_count
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 6. PAGE 1: BENCHMARK & ASSET CLASS SNAPSHOT
+    # ─────────────────────────────────────────────────────────────────────────
+    bm_rows = tables.get("Benchmark Comparison", [])
+    if bm_rows:
+        story.append(section_header_flowable(
+            "Benchmark & Market Comparison",
+            "Comparative return against MSCI World, cash proxy (XEON), and Eurozone inflation",
+        ))
+        story.append(Spacer(1, 3))
+        bm_table, _ = build_custom_table("Benchmark Comparison", bm_rows)
+        if bm_table:
+            story.append(bm_table)
+        story.append(Spacer(1, 6))
+
+    ac_rows = tables.get("Asset Classes", [])
+    if ac_rows:
+        story.append(section_header_flowable(
+            "Asset Class Breakdown",
+            "High-level portfolio allocation across major asset classes",
+        ))
+        story.append(Spacer(1, 3))
+        ac_table, _ = build_custom_table("Asset Classes", ac_rows, max_rows=10)
+        if ac_table:
+            story.append(ac_table)
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 7. CHAPTERS & MULTI-SECTION ORGANIZATION
+    # ─────────────────────────────────────────────────────────────────────────
+    # Chapter 2: Holdings
+    holdings_rows = tables.get("Holdings", [])
+    if holdings_rows and len(holdings_rows) > 1:
         story.append(PageBreak())
-        story.append(Paragraph(section, styles["Heading1"]))
-        story.append(Spacer(1, 8))
-        table = table_for(section, rows)
-        if table:
-            story.append(table)
-        if len(rows) > 31:
-            story.append(Spacer(1, 6))
-            story.append(Paragraph(f"Showing first 30 rows of {len(rows) - 1}. Use XLSX for the full table.", styles["Italic"]))
-    doc.build(story)
+        story.append(section_header_flowable(
+            "Holdings & Open Positions",
+            "All open equities, ETFs, crypto assets, and cash balances ranked by current market value",
+        ))
+        story.append(Spacer(1, 4))
+        tbl, count = build_custom_table("Holdings", holdings_rows, max_rows=30)
+        if tbl:
+            story.append(tbl)
+        if count > 30:
+            story.append(Spacer(1, 3))
+            story.append(Paragraph(f"Showing first 30 rows of {count:,} total records. Export as XLSX for complete data workbook.", s_sec_desc))
+
+    # Chapter 3: Portfolio Look-Through & Distribution
+    dist_sections = [
+        ("Distribution", "Underlying Asset Look-Through", "Top underlying holdings aggregated across all direct and ETF exposures"),
+        ("Sectors", "Sector Allocation", "Portfolio exposure categorized by GICS industry sectors"),
+        ("Geographies", "Geographic Allocation", "Exposure by regional economic area and sovereign market"),
+        ("Missing Composition", "Missing Composition Data", "Securities pending look-through composition breakdown"),
+    ]
+    has_dist = any(len(tables.get(k, [])) > 1 for k, _, _ in dist_sections)
+    if has_dist:
+        story.append(PageBreak())
+        for idx, (sec_key, sec_title, sec_desc) in enumerate(dist_sections):
+            rows = tables.get(sec_key, [])
+            if not rows or len(rows) <= 1:
+                continue
+            if idx > 0:
+                story.append(Spacer(1, 10))
+            sec_elements = [
+                section_header_flowable(sec_title, sec_desc),
+                Spacer(1, 3),
+            ]
+            tbl, count = build_custom_table(sec_key, rows, max_rows=25)
+            if tbl:
+                sec_elements.append(tbl)
+            if count > 25:
+                sec_elements.append(Spacer(1, 2))
+                sec_elements.append(Paragraph(f"Showing first 25 rows of {count:,} records. Use XLSX for complete table.", s_sec_desc))
+            story.append(KeepTogether(sec_elements))
+
+    # Chapter 4: Dividends & Cash Movements
+    income_sections = [
+        ("Dividends Yearly", "Dividend Income History", "Annual dividend distribution summary, withholding taxes, and gross yield"),
+        ("Dividends Payments", "Recent Dividend Payments", "Individual dividend and distribution payouts received"),
+        ("Contributions", "Capital Inflows & Outflows", "Historical deposit and withdrawal transactions"),
+        ("Frictions", "Transaction Costs & Frictions", "Brokerage commissions, custody fees, and transaction charges"),
+    ]
+    has_income = any(len(tables.get(k, [])) > 1 for k, _, _ in income_sections)
+    if has_income:
+        story.append(PageBreak())
+        for idx, (sec_key, sec_title, sec_desc) in enumerate(income_sections):
+            rows = tables.get(sec_key, [])
+            if not rows or len(rows) <= 1:
+                continue
+            if idx > 0:
+                story.append(Spacer(1, 10))
+            sec_elements = [
+                section_header_flowable(sec_title, sec_desc),
+                Spacer(1, 3),
+            ]
+            tbl, count = build_custom_table(sec_key, rows, max_rows=25)
+            if tbl:
+                sec_elements.append(tbl)
+            if count > 25:
+                sec_elements.append(Spacer(1, 2))
+                sec_elements.append(Paragraph(f"Showing first 25 rows of {count:,} records. Use XLSX for complete table.", s_sec_desc))
+            story.append(KeepTogether(sec_elements))
+
+    # Chapter 5: Expenses (if present)
+    expense_sections = [
+        ("Expense Categories", "Expense Categories & Cash Flow", "Categorized personal spending outflows and category distribution"),
+        ("Expense Credits", "Expense Credits & Reimbursements", "Inflowing refunds, credits, and spending reversals"),
+        ("Expense Rows", "Expense Transactions Log", "Recent categorized banking and card expense movements"),
+    ]
+    has_expense = any(len(tables.get(k, [])) > 1 for k, _, _ in expense_sections)
+    if has_expense:
+        story.append(PageBreak())
+        for idx, (sec_key, sec_title, sec_desc) in enumerate(expense_sections):
+            rows = tables.get(sec_key, [])
+            if not rows or len(rows) <= 1:
+                continue
+            if idx > 0:
+                story.append(Spacer(1, 10))
+            sec_elements = [
+                section_header_flowable(sec_title, sec_desc),
+                Spacer(1, 3),
+            ]
+            tbl, count = build_custom_table(sec_key, rows, max_rows=25)
+            if tbl:
+                sec_elements.append(tbl)
+            if count > 25:
+                sec_elements.append(Spacer(1, 2))
+                sec_elements.append(Paragraph(f"Showing first 25 rows of {count:,} records. Use XLSX for complete table.", s_sec_desc))
+            story.append(KeepTogether(sec_elements))
+
+    doc.build(story, canvasmaker=NumberedCanvas)
     output.seek(0)
     return output
 
@@ -11754,6 +12311,7 @@ def api_export():
         output = build_pdf_export(
             tables,
             f"Portfolio Report - {payload.get('person_name') or person} - {export_period_label(period, custom_start)}",
+            payload=payload,
         )
         return send_file(output, mimetype="application/pdf", as_attachment=True, download_name=filename)
     except Exception as exc:
