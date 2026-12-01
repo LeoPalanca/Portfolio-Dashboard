@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.26.0 — 2026-12-01
+
+- **A new PDF report, in three kinds.** The export menu now offers the PDF report, a PDF to share and a PDF tax summary, next to the XLSX with every row. Each follows the selected person, window and broker, and is written in the page's language (English or Italian, with numbers and dates in that language's format).
+  - **The report** opens with a sentence on the window, four figures (value, gain, time-weighted return, dividends and interest), a chart of value against net contributions and one of the return against the MSCI World and inflation. It goes on to returns by period and by calendar year, risk, where the money is (by broker and asset class), every open holding with totals, the sales of the window with their realised result, what the funds own (sectors, regions, largest underlying holdings), dividends and interest, money in and out, costs and taxes, and a summary of income and expenses by year, month and category. No list is cut at an arbitrary row: long lists are summed up, and every row stays in the XLSX.
+  - **The report to share** is the same without income and expenses.
+  - **The tax summary** has one section per calendar year: realised gains and losses (by broker and type, and each sale with proceeds before tax and average cost), dividends with withholding, interest on cash, commissions and taxes paid (estimates marked), and what each broker held at the start and end of the year with values and days held. It says plainly that it is not a tax computation.
+- **How it is made:** the report is laid out from the dashboard's own figures (`src/portfolio_dashboard/pdf_report.py`), on A4 portrait, with fonts embedded from the machine (Georgia and Arial, or Liberation on Linux) so the euro sign and accents print correctly in every viewer.
+- **Data:** sales carry the average cost of the shares sold, and the payload has each broker's holdings at the start and end of every year (`year_end_holdings`). The dashboard snapshot is rebuilt once after the update.
+
 ## 0.25.1 — 2026-12-01
 
 - **One PDF report for every installation.** A report layout (summary cards, filter strip, section headers, page numbers) lived only in the local copy of one installation, so any change to the export stopped updates there. It is now in the repository as it was, with no change in what it shows, so the next release can rebuild the report for every installation.

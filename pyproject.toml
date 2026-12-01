@@ -1,6 +1,6 @@
 [project]
 name = "portfolio-dashboard"
-version = "0.25.1"
+version = "0.26.0"
 description = "A local-first dashboard for consolidating brokerage and cash-account data."
 readme = "README.md"
 license = "MIT"
@@ -60,3 +60,8 @@ line-length = 120
 [tool.mypy]
 python_version = "3.11"
 warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+# reportlab ships no type information.
+module = ["reportlab", "reportlab.*"]
+ignore_missing_imports = true
