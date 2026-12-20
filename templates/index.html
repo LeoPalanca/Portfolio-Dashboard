@@ -736,6 +736,10 @@
         <div class="section-body">
           <div class="expense-summary" id="expense-metrics"></div>
           <p class="subtle topup-note" id="expense-topup-note" hidden></p>
+          <div class="ledger-health" id="ledger-health" hidden>
+            <h3>Data check</h3>
+            <ul class="data-status-list" id="ledger-health-list"></ul>
+          </div>
           <div class="personal-ledger-toolbar">
             <button type="button" onclick="openCashEntry()">Add cash income / expense</button>
             <button type="button" onclick="openNewCategory()">Create category</button>
@@ -744,6 +748,18 @@
           </div>
           <p class="subtle">Cash entries are separate from bank imports and investment returns. Identified bank withdrawals are transfers, not expenses. Record the withdrawal as a cash transfer in to fund this ledger, then enter cash purchases as expenses. Do not enter bank/card purchases here again.</p>
           <p class="subtle">Income − expenses covers the imported accounts only. Credits, transfers, investments and money in from your other accounts are shown separately. Figures cover imported, classified transactions in the selected period. Calculated expenses and calculated income are balance gaps: money that left or reached a reconciled account without a recorded movement.</p>
+          <div class="ledger-block" id="expense-queue-wrap">
+            <div class="source-breakdown-head"><h3>To categorise</h3><span class="subtle" id="expense-queue-summary"></span></div>
+            <p class="subtle">Spending without a category, grouped by merchant, over all dates. Saving adds a rule to the rules file: it files these rows and future imports whose merchant contains the same text.</p>
+            <div class="expense-queue" id="expense-queue"></div>
+            <button type="button" id="expense-queue-more" hidden>Show more merchants</button>
+          </div>
+          <div class="ledger-block">
+            <div class="source-breakdown-head"><h3>Groups</h3><button type="button" onclick="openExpenseGroup()">New group</button></div>
+            <p class="subtle">A group collects the transactions of a trip or a period: everything in its dates, minus the categories it leaves out, plus whatever its text pattern matches on any date, such as a deposit paid months before or a grant paid after. Add or remove single transactions with the Groups button in Recent transactions.</p>
+            <div class="expense-groups" id="expense-groups"></div>
+          </div>
+          <div id="ledger-datalists"></div>
           <div class="expense-grid">
             <div class="table-wrap">
               <h3>Expense categories</h3>

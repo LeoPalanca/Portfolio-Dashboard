@@ -9,6 +9,7 @@
  "strings": {
   "(all dates)": "(tutte le date)",
   "(saving €2.220 in taxes on a €2.943 net outlay).": "(risparmiando €2.220 di tasse su un esborso netto di €2.943).",
+  "(set by hand)": "(impostato a mano)",
   ") offered by Banca Mediolanum.": ") offerto da Banca Mediolanum.",
   "+75.4% return": "+75.4% di rendimento",
   ". A low-cost alternative Open Pension Fund (FPA) like": ". Un fondo pensione aperto (FPA) alternativo a basso costo come",
@@ -20,8 +21,10 @@
   "20d vol /yr": "Vol 20g /anno",
   ": yields": ": rende",
   "; source metadata is in": "; i metadati delle fonti sono in",
+  "A group collects the transactions of a trip or a period: everything in its dates, minus the categories it leaves out, plus whatever its text pattern matches on any date, such as a deposit paid months before or a grant paid after. Add or remove single transactions with the Groups button in Recent transactions.": "Un gruppo raccoglie i movimenti di un viaggio o di un periodo: tutto ciò che cade nelle sue date, tranne le categorie escluse, più ciò che il suo testo trova in qualsiasi data, come una caparra pagata mesi prima o una borsa arrivata dopo. Aggiungi o togli singoli movimenti con il pulsante Gruppi in Movimenti recenti.",
   "A multi-fund insurance wrapper can combine product-level charges with the costs of its underlying funds.": "Un prodotto assicurativo multicomparto può sommare i costi del prodotto a quelli dei fondi sottostanti.",
   "A private individual pension plan (": "Un piano pensionistico individuale privato (",
+  "A regular expression, capitals ignored; separate alternatives with |, for example deposit|grant.": "Un'espressione regolare, maiuscole ignorate; separa le alternative con |, per esempio caparra|borsa.",
   "A second look": "Un secondo parere",
   "AGENT NOTEBOOK": "TACCUINO DELL'AGENTE",
   "AI unavailable": "IA non disponibile",
@@ -31,6 +34,7 @@
   "Account snapshot": "Istantanea del conto",
   "Actions": "Azioni",
   "Actual statement charges belong in the private portfolio configuration and appear in the dashboard's Frictions section.": "I costi effettivi degli estratti conto vanno nella configurazione privata del portafoglio e compaiono nella sezione Frizioni della dashboard.",
+  "Add": "Aggiungi",
   "Add Ticker": "Aggiungi ticker",
   "Add cash entry": "Aggiungi movimento in contanti",
   "Add cash income / expense": "Aggiungi entrata / uscita in contanti",
@@ -49,6 +53,7 @@
   "Allocation": "Allocazione",
   "Allocation data": "Dati di allocazione",
   "Also apply to matching past transactions (individual overrides stay unchanged)": "Applica anche alle transazioni passate corrispondenti (le modifiche singole restano invariate)",
+  "Also include, on any date, transactions whose merchant, description or category matches": "Includi anche, in qualsiasi data, i movimenti il cui esercente, descrizione o categoria contiene",
   "Alternative ETF Annual Cost (TER):": "Costo annuo dell'ETF alternativo (TER):",
   "Amount": "Importo",
   "Amount EUR": "Importo EUR",
@@ -60,6 +65,7 @@
   "Annual contributions are fully deductible from taxable income up to a maximum of": "I versamenti annui sono interamente deducibili dal reddito imponibile fino a un massimo di",
   "Annualized Sharpe Ratio": "Indice di Sharpe annualizzato",
   "Annualized Volatility": "Volatilità annualizzata",
+  "Any": "Qualsiasi",
   "Applying custom window": "Applicazione del periodo personalizzato",
   "Applying refreshed prices": "Applicazione dei prezzi aggiornati",
   "Applying saved portfolio": "Applicazione del portafoglio salvato",
@@ -68,6 +74,7 @@
   "Asset": "Titolo",
   "Asset Class": "Asset class",
   "Assets shown": "Titoli mostrati",
+  "Associations & donations": "Associazioni e donazioni",
   "Assumed Gross Annual Return:": "Rendimento annuo lordo ipotizzato:",
   "Aug": "ago",
   "Autogrill / motorway services": "Autogrill / aree di servizio",
@@ -93,6 +100,7 @@
   "Buy": "Acquisto",
   "Buy limit · USD": "Limite di acquisto · USD",
   "Buys EUR": "Acquisti EUR",
+  "CSV with the downloaded columns": "CSV con le colonne del file scaricato",
   "CSV, XLS, XLSX, or PDF · maximum 50 MB": "CSV, XLS, XLSX o PDF · massimo 50 MB",
   "Calculated expenses": "Uscite calcolate",
   "Calculated income": "Entrate calcolate",
@@ -100,6 +108,7 @@
   "Cash & income": "Liquidità ed entrate",
   "Cash Account Interest": "Interessi sul conto",
   "Cash Flow Evolution": "Andamento dei flussi di cassa",
+  "Cash Withdrawals": "Prelievi",
   "Cash and costs.": "Liquidità e costi.",
   "Cash budget": "Budget di liquidità",
   "Cash check unavailable": "Verifica della liquidità non disponibile",
@@ -120,8 +129,11 @@
   "Changing the category alone never changes direction. A transaction-type correction applies only to this row and disables rule learning for this save.": "Cambiare solo la categoria non cambia mai la direzione. Una correzione del tipo di transazione vale solo per questa riga e disattiva l'apprendimento delle regole per questo salvataggio.",
   "Checking broker quote, settled cash, existing orders and commission…": "Controllo di quotazione del broker, liquidità disponibile, ordini esistenti e commissione…",
   "Choose a CSV, XLS, XLSX, or PDF statement": "Scegli un estratto conto CSV, XLS, XLSX o PDF",
+  "Choose a category": "Scegli una categoria",
   "Choose a supported transaction type": "Scegli un tipo di transazione supportato",
+  "Choose a transaction and whether it belongs to the group": "Scegli un movimento e se appartiene al gruppo",
   "Choose a valid category and subcategory": "Scegli una categoria e una sottocategoria valide",
+  "Choose valid categories to leave out": "Scegli categorie valide da escludere",
   "Click for details": "Clicca per i dettagli",
   "Click to toggle % / €": "Clicca per alternare % / €",
   "Close": "Chiudi",
@@ -136,6 +148,7 @@
   "Composition Source": "Fonte della composizione",
   "Compounding Cost Projections": "Proiezioni dei costi composti",
   "Confirm live purchase": "Conferma acquisto reale",
+  "Contains it": "Lo contiene",
   "Contributions": "Versamenti",
   "Contributions & withdrawals": "Versamenti e prelievi",
   "Corporate action": "Operazione societaria",
@@ -185,6 +198,7 @@
   "Data": "Dati",
   "Data & Prices": "Dati e prezzi",
   "Data & prices": "Dati e prezzi",
+  "Data check": "Controllo dati",
   "Data freshness.": "Aggiornamento dei dati.",
   "Data refresh": "Aggiornamento dati",
   "Date": "Data",
@@ -193,11 +207,13 @@
   "Declining": "In calo",
   "DeepSeek Flash · fallback": "DeepSeek Flash · riserva",
   "Delete": "Elimina",
+  "Delete this group? Its transactions stay as they are.": "Eliminare questo gruppo? I suoi movimenti restano come sono.",
   "Delete this manual cash entry?": "Eliminare questo movimento manuale in contanti?",
   "Deleting…": "Eliminazione…",
   "Deposits into the account": "Versamenti sul conto",
   "Description": "Descrizione",
   "Detect automatically": "Rileva automaticamente",
+  "Dining": "Ristoranti",
   "Direct shares use their full market value. ETFs and funds are split by rows in": "Le azioni dirette contano per l'intero valore di mercato. ETF e fondi sono ripartiti secondo le righe di",
   "Direction": "Direzione",
   "Discuss a stock": "Discuti di un'azione",
@@ -205,15 +221,22 @@
   "Dividend Yield %": "Rendimento da dividendi %",
   "Dividends": "Dividendi",
   "Dividends & interest": "Dividendi e interessi",
+  "Download CSV": "Scarica CSV",
   "Drop a statement here or choose a file": "Trascina qui un estratto conto o scegli un file",
   "ETF Alternative": "Alternativa ETF",
   "ETF Net Return:": "Rendimento netto ETF:",
+  "Each transaction takes the category, subcategory and, when a rule sets one, the type of the first rule it matches, in priority order. Rules apply to past and future imports alike. Rules saved from To categorise get priorities from 500 to 899.": "Ogni movimento prende categoria, sottocategoria e, se la regola lo indica, il tipo dalla prima regola che lo riconosce, in ordine di priorità. Le regole valgono per gli import passati e futuri. Le regole salvate da Da classificare hanno priorità da 500 a 899.",
   "Edit": "Modifica",
   "Edit cash": "Modifica contanti",
   "Edit cash entry": "Modifica movimento in contanti",
+  "Edit group": "Modifica gruppo",
+  "Education": "Istruzione",
   "Enter Ticker (e.g. FUSD.L)": "Inserisci ticker (es. FUSD.L)",
   "Enter a balance": "Inserisci un saldo",
+  "Enter a group name between 1 and 80 characters": "Inserisci un nome di gruppo da 1 a 80 caratteri",
   "Enter a stock ticker.": "Inserisci il ticker di un titolo.",
+  "Enter valid start and end dates": "Inserisci date di inizio e fine valide",
+  "Entertainment": "Svago",
   "Equities kept level with MSCI World.": "Le azioni sono rimaste in linea con MSCI World.",
   "Equities ran {0} points ahead of MSCI World.": "Le azioni hanno fatto {0} punti meglio di MSCI World.",
   "Equities ran {0} points behind MSCI World.": "Le azioni hanno fatto {0} punti peggio di MSCI World.",
@@ -226,6 +249,7 @@
   "Estimated Fee Difference:": "Differenza stimata delle commissioni:",
   "Euro figures count only your money: the value held at the start of the window, plus buys and minus sales made in it": "Gli importi in euro contano solo il tuo denaro: il valore detenuto all'inizio del periodo, più gli acquisti e meno le vendite effettuati nel periodo",
   "Events": "Eventi",
+  "Every spending row has a category.": "Ogni spesa ha una categoria.",
   "Execution disabled. Gateway remains read-only until activation.": "Esecuzione disattivata. Il gateway resta in sola lettura fino all'attivazione.",
   "Expand open rows": "Espandi le righe aperte",
   "Expected a JSON object": "Atteso un oggetto JSON",
@@ -243,9 +267,11 @@
   "Failed to load watchlist.": "Impossibile caricare la watchlist.",
   "Failed to remove ticker.": "Impossibile rimuovere il ticker.",
   "Family Rankings": "Classifica di famiglia",
+  "Family account": "Conto famiglia",
   "Family rankings": "Classifica di famiglia",
   "Feb": "feb",
   "Fee calculator": "Calcolatore commissioni",
+  "Fees": "Commissioni",
   "Fees EUR": "Commissioni EUR",
   "Fees paid": "Commissioni pagate",
   "Fetched": "Scaricato",
@@ -259,6 +285,7 @@
   "First purchase": "Primo acquisto",
   "Flow Events": "Movimenti",
   "Fresh price history, news and analyst evidence on each call. Chat cannot place orders.": "Storico prezzi, notizie e dati degli analisti aggiornati a ogni richiesta. La chat non può inserire ordini.",
+  "From": "Dal",
   "Fund": "Fondo",
   "Fund compositions": "Composizioni dei fondi",
   "Future imports": "Importazioni future",
@@ -267,7 +294,14 @@
   "Gap": "Differenza",
   "Geo Area": "Area geografica",
   "GitHub release": "Release GitHub",
+  "Give the group a date range or a pattern": "Dai al gruppo un periodo o un testo da cercare",
+  "Groceries": "Spesa alimentare",
   "Gross EUR": "Lordo EUR",
+  "Group": "Gruppo",
+  "Group not found": "Gruppo non trovato",
+  "Groups": "Gruppi",
+  "Groups of this transaction": "Gruppi di questo movimento",
+  "Health & Personal Care": "Salute e cura personale",
   "Held": "Detenuta",
   "Hide closed": "Nascondi chiuse",
   "Highest volatility": "Volatilità più alta",
@@ -278,6 +312,7 @@
   "Holdings are unavailable.": "Posizioni non disponibili.",
   "Holdings open today cost {0} and carry an unrealized gain of {1} since purchase.": "Le posizioni aperte oggi sono costate {0} e hanno un guadagno latente di {1} dall'acquisto.",
   "Holdings open today cost {0} and carry an unrealized loss of {1} since purchase.": "Le posizioni aperte oggi sono costate {0} e hanno una perdita latente di {1} dall'acquisto.",
+  "Housing & Utilities": "Casa e utenze",
   "How distribution is calculated:": "Come si calcola la distribuzione:",
   "How these figures are calculated:": "Come si calcolano questi valori:",
   "How to read this screen": "Come leggere questa schermata",
@@ -336,6 +371,8 @@
   "Latest completed session versus the prior 20 sessions": "Ultima seduta conclusa rispetto alle 20 precedenti",
   "Latest import by platform": "Ultima importazione per piattaforma",
   "Latest report": "Ultimo report",
+  "Learned rules": "Regole apprese",
+  "Leave out these categories within the dates": "Escludi queste categorie nelle date",
   "Light": "Chiaro",
   "Light / dark": "Chiaro / scuro",
   "Live only": "Solo live",
@@ -368,30 +405,38 @@
   "Market closed · closing data ·": "Mercato chiuso · dati di chiusura ·",
   "Market value": "Valore di mercato",
   "Markets": "Mercati",
+  "Matches": "Condizione",
   "May": "mag",
   "May make login take longer, especially on slower devices.": "Può rallentare l'accesso, soprattutto sui dispositivi più lenti.",
   "Mean Daily Return": "Rendimento giornaliero medio",
   "Mean daily excess return over XEON on the same days, divided by its sample standard deviation, times √252.": "Extra-rendimento giornaliero medio rispetto a XEON negli stessi giorni, diviso per la sua deviazione standard campionaria, per √252.",
   "Merchant": "Esercente",
   "Merchant / payee": "Esercente / beneficiario",
+  "Merchant contains": "L'esercente contiene",
   "Merchant, category, description…": "Esercente, categoria, descrizione…",
   "Missing Composition": "Composizione mancante",
   "Missing live quotes, unsettled USD or read-only Gateway block submission. Partial fills and rejected orders require review in IBKR. Manage or cancel submitted orders in IBKR.": "Quotazioni live mancanti, USD non regolati o un Gateway in sola lettura bloccano l'invio. Esecuzioni parziali e ordini rifiutati vanno verificati in IBKR. Gestisci o annulla gli ordini inviati in IBKR.",
   "Model commentary needs verification. Source timestamps take precedence. Headlines are not full-article verification; analyst targets are not short-term exit prices.": "Il commento del modello va verificato. Gli orari delle fonti hanno la precedenza. I titoli delle notizie non sostituiscono la verifica dell'articolo completo; i target degli analisti non sono prezzi di uscita a breve termine.",
+  "Money in": "Entrate",
   "Money in from own account": "Denaro in arrivo da un tuo conto",
   "Money in from your other accounts": "Denaro in arrivo dai tuoi altri conti",
+  "Money received": "Soldi ricevuti",
   "Monthly": "Mensile",
   "MyStyle Fee Drag Calculator": "Calcolatore dell'impatto commissioni MyStyle",
+  "Name": "Nome",
+  "Net": "Netto",
   "Net Contributions": "Versamenti netti",
   "Net Dividends EUR": "Dividendi netti EUR",
   "Net EUR": "Netto EUR",
   "Net contributions": "Versamenti netti",
   "Net dividends and cash-account interest": "Dividendi netti e interessi sul conto",
   "Net flow": "Flusso netto",
+  "New group": "Nuovo gruppo",
   "News": "Notizie",
   "News request failed.": "Richiesta delle notizie non riuscita.",
   "News unavailable": "Notizie non disponibili",
   "Next": "Avanti",
+  "No": "No",
   "No Close prices available": "Nessun prezzo di chiusura disponibile",
   "No ETF composition source metadata available.": "Nessun metadato disponibile sulla fonte delle composizioni ETF.",
   "No Yahoo chart result returned.": "Yahoo non ha restituito alcun grafico.",
@@ -402,6 +447,9 @@
   "No data": "Nessun dato",
   "No distribution data available.": "Nessun dato di distribuzione disponibile.",
   "No file selected": "Nessun file selezionato",
+  "No free rule priority left between 500 and 899": "Non c'è più una priorità libera tra 500 e 899",
+  "No groups yet": "Ancora nessun gruppo",
+  "No groups yet: create one for a trip or a period away.": "Ancora nessun gruppo: creane uno per un viaggio o un periodo fuori.",
   "No historical data found": "Nessun dato storico trovato",
   "No holdings available for this selection.": "Nessuna posizione disponibile per questa selezione.",
   "No imported cash accounts yet.": "Ancora nessun conto importato.",
@@ -411,12 +459,15 @@
   "No learned rules yet": "Ancora nessuna regola appresa",
   "No manual cash entries yet": "Ancora nessun movimento di contanti",
   "No matching transactions": "Nessun movimento corrispondente",
+  "No money in": "Nessuna entrata",
   "No price or saved value yet, so it has no weight in the allocation.": "Ancora nessun prezzo o valore salvato, quindi non ha peso nell'allocazione.",
   "No release notes were published for this version.": "Per questa versione non sono state pubblicate note di rilascio.",
   "No report available yet": "Ancora nessun report disponibile",
   "No rows": "Nessuna riga",
+  "No rules file yet": "Ancora nessun file di regole",
   "No saved snapshot for this selection yet.": "Ancora nessuna istantanea salvata per questa selezione.",
   "No snapshot yet": "Ancora nessuna istantanea",
+  "No spending": "Nessuna spesa",
   "No stock or ETF movement data available for this window.": "Nessun movimento di azioni o ETF in questo periodo.",
   "No stock tickers detected from current holdings.": "Nessun ticker azionario rilevato nelle posizioni attuali.",
   "No stocks match. Try another ticker or filter.": "Nessun titolo corrisponde. Prova un altro ticker o filtro.",
@@ -448,6 +499,7 @@
   "PDF tax summary": "Riepilogo fiscale PDF",
   "PDF to share, without expenses": "PDF da condividere, senza spese",
   "Past and future": "Passate e future",
+  "Pattern only": "Solo testo",
   "Payer": "Pagatore",
   "Payments": "Pagamenti",
   "Performance window": "Periodo di performance",
@@ -486,6 +538,7 @@
   "Price refresh is taking unusually long. It is still running; try again shortly.": "L'aggiornamento dei prezzi sta richiedendo più tempo del solito. È ancora in corso; riprova tra poco.",
   "Price response too large": "Risposta dei prezzi troppo grande",
   "Price return": "Rendimento di prezzo",
+  "Priority": "Priorità",
   "Proceeds": "Ricavi",
   "Profit": "Guadagno",
   "Profit sell": "Vendita in profitto",
@@ -495,6 +548,7 @@
   "Proxy gaps": "Integra con proxy",
   "Publication date unavailable": "Data di pubblicazione non disponibile",
   "Purchases minus sale proceeds in the selected window; in Total mode, money paid into the accounts minus money taken out.": "Acquisti meno ricavi dalle vendite nel periodo selezionato; in modalità Rendimento totale, denaro versato sui conti meno denaro prelevato.",
+  "Put back": "Rimetti",
   "Qty": "Qtà",
   "Queued behind another analysis…": "In coda dopo un'altra analisi…",
   "Quotes are public Yahoo Finance reference prices, possibly from the previous session. Missing prices, missing FX and prices older than four days have unknown affordability. Account snapshots older than 30 minutes are marked stale. Reference prices cannot be used as executable quotes.": "Le quotazioni sono prezzi di riferimento pubblici di Yahoo Finance, a volte della seduta precedente. Con prezzi mancanti, cambio mancante o prezzi più vecchi di quattro giorni, l'acquistabilità non è determinabile. Le istantanee del conto più vecchie di 30 minuti sono segnalate come non aggiornate. I prezzi di riferimento non possono essere usati come quotazioni eseguibili.",
@@ -519,11 +573,15 @@
   "Refreshing…": "Aggiornamento…",
   "Refund / credit": "Rimborso / accredito",
   "Refund of an expense": "Rimborso di una spesa",
+  "Refunds": "Rimborsi",
   "Refunds & credits": "Rimborsi e accrediti",
   "Remove": "Rimuovi",
   "Remove from Watchlist": "Rimuovi dalla watchlist",
   "Remove this balance?": "Rimuovere questo saldo?",
   "Remove this category rule?": "Rimuovere questa regola di categoria?",
+  "Remove this rule from the rules file?": "Togliere questa regola dal file delle regole?",
+  "Removed by hand": "Tolti a mano",
+  "Replace rules file": "Sostituisci il file delle regole",
   "Request failed": "Richiesta non riuscita",
   "Research before action.": "Ricerca prima di agire.",
   "Reset to default": "Ripristina predefiniti",
@@ -542,6 +600,7 @@
   "Review an order": "Verifica un ordine",
   "Review the release notes, then install from GitHub. Your local data stays in place.": "Leggi le note di rilascio, poi installa da GitHub. I tuoi dati locali restano dove sono.",
   "Rows": "Righe",
+  "Rules file": "File delle regole",
   "Rules match exact merchant names after ignoring capitalization and repeated spaces, within the same source and direction. Individual transaction overrides take priority. Removing a rule restores imported categories except individual overrides.": "Le regole corrispondono ai nomi esatti degli esercenti, ignorando maiuscole e spazi ripetuti, all'interno della stessa fonte e direzione. Le modifiche sulle singole transazioni hanno la precedenza. Rimuovere una regola ripristina le categorie importate, tranne le modifiche sulle singole transazioni.",
   "Run analysis now": "Avvia analisi ora",
   "Sale proceeds": "Ricavi dalle vendite",
@@ -549,7 +608,9 @@
   "Save balance": "Salva saldo",
   "Save cash entry": "Salva voce contanti",
   "Save category": "Salva categoria",
+  "Save group": "Salva gruppo",
   "Save opening balance": "Salva saldo iniziale",
+  "Save rule": "Salva regola",
   "Saved": "Salvato",
   "Saved IBKR account": "Conto IBKR salvato",
   "Scope": "Ambito",
@@ -569,14 +630,17 @@
   "Set opening balance": "Imposta saldo iniziale",
   "Set transaction category": "Imposta categoria della transazione",
   "Share": "Quota",
+  "Shopping": "Acquisti",
   "Show All": "Mostra tutte",
   "Show all": "Mostra tutte",
   "Show all holdings": "Mostra tutte le posizioni",
   "Show closed positions": "Mostra posizioni chiuse",
+  "Show more merchants": "Mostra altri esercenti",
   "Show more transactions": "Mostra altre transazioni",
   "Showing the largest open positions by current value.": "Mostra le posizioni aperte più grandi per valore attuale.",
   "Simple return since the first trade (profit / net contributions): the selected window has fewer than two valuation points.": "Rendimento semplice dal primo acquisto (guadagno / versamenti netti): il periodo selezionato ha meno di due valutazioni.",
   "Since the first trade": "Dalla prima operazione",
+  "Skip": "Salta",
   "Small annual cost differences compound over long holding periods. Use the calculator with the fees and capital from your own documents.": "Piccole differenze di costo annuo si accumulano su lunghi periodi di detenzione. Usa il calcolatore con le commissioni e il capitale indicati nei tuoi documenti.",
   "Snapshot older than 30 minutes. Refresh before reviewing affordability.": "Istantanea più vecchia di 30 minuti. Aggiorna prima di valutare cosa puoi permetterti.",
   "Snapshot preparation timed out": "Tempo scaduto per la preparazione dell'istantanea",
@@ -591,6 +655,9 @@
   "Source Breakdown": "Ripartizione per fonte",
   "Sources for this answer": "Fonti di questa risposta",
   "Sources inspected": "Fonti consultate",
+  "Spending without a category, grouped by merchant, over all dates. Saving adds a rule to the rules file: it files these rows and future imports whose merchant contains the same text.": "Spese senza categoria, raggruppate per esercente, su tutte le date. Salvando aggiungi una regola al file delle regole: classifica queste righe e gli import futuri il cui esercente contiene lo stesso testo.",
+  "Spent": "Speso",
+  "Spent per day": "Speso al giorno",
   "Standard FPA (~0.8% fee)": "FPA standard (commissione ~0.8%)",
   "Start with any supported broker or bank export. It stays on this computer and is normalized into a private SQLite ledger.": "Inizia con un qualsiasi export supportato di broker o banca. Resta su questo computer e viene normalizzato in un registro SQLite privato.",
   "Starting Capital:": "Capitale iniziale:",
@@ -605,6 +672,7 @@
   "Stock news": "Notizie sui titoli",
   "Subcategory": "Sottocategoria",
   "Submitting confirmed order. Do not retry; check IBKR if the connection drops.": "Invio dell'ordine confermato. Non riprovare; se la connessione cade, controlla su IBKR.",
+  "Subscriptions & Digital": "Abbonamenti e digitale",
   "Suggested Actions & To-Dos": "Azioni suggerite e cose da fare",
   "Suggested actions": "Azioni suggerite",
   "Summary by Broker": "Riepilogo per broker",
@@ -629,8 +697,13 @@
   "The dashboard will restart when installation finishes.": "La dashboard si riavvierà al termine dell'installazione.",
   "The first portfolio snapshot is still being prepared. No saved values have been loaded yet; try again shortly.": "La prima istantanea del portafoglio è ancora in preparazione. Non è stato ancora caricato alcun valore salvato; riprova tra poco.",
   "The import could not be deleted.": "Impossibile eliminare l'importazione.",
+  "The pattern must be at most 300 characters": "Il testo da cercare deve avere al massimo 300 caratteri",
   "The request timed out. Previously loaded values remain visible; use Refresh prices to retry.": "Tempo scaduto per la richiesta. I valori caricati in precedenza restano visibili; usa Aggiorna prezzi per riprovare.",
+  "The rules file changed; reload the page and try again": "Il file delle regole è cambiato; ricarica la pagina e riprova",
+  "The rules file must be smaller than 512 KB": "Il file delle regole deve essere più piccolo di 512 KB",
+  "The rules file needs at least the columns pattern and category": "Il file delle regole deve avere almeno le colonne pattern e category",
   "The selected statement file does not exist": "Il file di estratto conto selezionato non esiste",
+  "The start date must not be after the end date": "La data di inizio non può essere dopo la data di fine",
   "The statement could not be imported.": "Impossibile importare l'estratto conto.",
   "The watchlist": "La watchlist",
   "Theme": "Tema",
@@ -649,12 +722,15 @@
   "Time-weighted return since the 31 December close.": "Rendimento ponderato nel tempo dalla chiusura del 31 dicembre.",
   "Time-weighted return since the latest of everyone's start dates.": "Rendimento ponderato nel tempo dalla più recente tra le date di inizio di tutti.",
   "Time-weighted | Common alignment from": "Ponderato nel tempo | Inizio comune dal",
+  "To": "Al",
+  "To categorise": "Da classificare",
   "Toggle the line showing the percentage of time equity total return was above MSCI World": "Mostra o nascondi la linea con la percentuale di tempo in cui il rendimento totale azionario è stato sopra MSCI World",
   "Toggle the line showing the share of equity return-gap area above MSCI World": "Mostra o nascondi la linea con la quota dell'area di scarto di rendimento azionario sopra MSCI World",
   "Top 3 by price move": "Top 3 per variazione di prezzo",
   "Top 3 by € on your money": "Top 3 per € sul tuo capitale",
   "Top Merchants": "Esercenti principali",
   "Top holdings": "Posizioni principali",
+  "Top-ups": "Ricariche",
   "Total": "Totale",
   "Total EUR": "Totale EUR",
   "Total Gross EUR": "Totale lordo EUR",
@@ -670,18 +746,22 @@
   "Trades of {0}": "Operazioni di {0}",
   "Traditional PIP (~2.0% fee)": "PIP tradizionale (commissione ~2.0%)",
   "Traditional PIPs have an annual management cost (ISC) of": "I PIP tradizionali hanno un costo annuo di gestione (ISC) di",
+  "Transaction type": "Tipo di movimento",
   "Transaction type (explicit correction)": "Tipo di transazione (correzione esplicita)",
   "Transferring this policy to a low-cost FPA saves ~€12.000 in lost fees while fully preserving the tax deduction!": "Trasferire questa polizza a un FPA a basso costo fa risparmiare ~€12.000 di commissioni, mantenendo per intero la deduzione fiscale!",
   "Transfers": "Trasferimenti",
   "Transfers (gross movements)": "Trasferimenti (movimenti lordi)",
   "Transfers between your own accounts. Off: hidden, so totals show money entering and leaving your finances. On: counted on both accounts, so each account's net flow matches its statement.": "Trasferimenti tra i tuoi conti. Disattivato: nascosti, così i totali mostrano il denaro che entra ed esce dalle tue finanze. Attivato: conteggiati su entrambi i conti, così il flusso netto di ogni conto corrisponde al suo estratto conto.",
   "Transfers out": "Trasferimenti in uscita",
+  "Transport & Fuel": "Trasporti e carburante",
+  "Travel & Lodging": "Viaggi e alloggi",
   "Two balances of one account are needed for a reconciliation period.": "Per un periodo di riconciliazione servono due saldi dello stesso conto.",
   "Type": "Tipo",
   "USD price": "Prezzo USD",
   "Unavailable": "Non disponibile",
   "Uncategorized": "Senza categoria",
   "Underlying": "Sottostante",
+  "Undo": "Annulla",
   "Universe and agent.": "Universo e agente.",
   "Unknown": "Sconosciuto",
   "Unknown ledger action": "Azione del registro sconosciuta",
@@ -735,6 +815,7 @@
   "Year to date": "Da inizio anno",
   "Yearly Summary": "Riepilogo annuale",
   "Years Horizon:": "Orizzonte in anni:",
+  "Yes": "Sì",
   "Yield on Cost %": "Rendimento sul costo %",
   "Your 100-stock watchlist, filtered by available cash.": "La tua watchlist di 100 azioni, filtrata per liquidità disponibile.",
   "Your Portfolio": "Il tuo portafoglio",
@@ -815,6 +896,10 @@
    "5-95% da {0} a {1}"
   ],
   [
+   "Accounts without a balance, so their gaps are not checked: {0}.",
+   "Conti senza un saldo, quindi i loro buchi non sono controllati: {0}."
+  ],
+  [
    "Already imported as {0}. No duplicate rows were added.",
    "Già importato come {0}. Non è stata aggiunta nessuna riga duplicata."
   ],
@@ -843,8 +928,16 @@
    "Saldo · {0}"
   ],
   [
+   "Cash balance is {0}: more cash spent than recorded in. Record cash withdrawals as cash transfers in, or raise the opening balance.",
+   "Il saldo contanti è {0}: hai speso più contanti di quanti ne risultano entrati. Registra i prelievi come trasferimenti in contanti, o alza il saldo iniziale."
+  ],
+  [
    "Cash balance: {0} · Opening: {1}",
    "Saldo contanti: {0} · Iniziale: {1}"
+  ],
+  [
+   "Cash ledger: no entries since {0}.",
+   "Registro contanti: nessuna voce dal {0}."
   ],
   [
    "Collapse {0}",
@@ -967,8 +1060,56 @@
    "Numero di colonne non valido alla riga {0}."
   ],
   [
+   "Invalid pattern: {0}",
+   "Testo da cercare non valido: {0}"
+  ],
+  [
+   "Keep the rules file to at most {0} rules",
+   "Il file delle regole può avere al massimo {0} regole"
+  ],
+  [
    "Last completed session shock vs its prior 20 sessions · {0} · not an intraday probability",
    "Shock dell'ultima seduta completa rispetto alle 20 precedenti · {0} · non è una probabilità intraday"
+  ],
+  [
+   "Line {0}: a rule needs a pattern of at most 500 characters",
+   "Riga {0}: una regola ha bisogno di un pattern di al massimo 500 caratteri"
+  ],
+  [
+   "Line {0}: invalid pattern ({1})",
+   "Riga {0}: pattern non valido ({1})"
+  ],
+  [
+   "Line {0}: match_field must be one of {1}",
+   "Riga {0}: match_field deve essere uno tra {1}"
+  ],
+  [
+   "Line {0}: match_type must be contains, exact or regex",
+   "Riga {0}: match_type deve essere contains, exact o regex"
+  ],
+  [
+   "Line {0}: priority must be a whole number",
+   "Riga {0}: la priorità deve essere un numero intero"
+  ],
+  [
+   "Line {0}: subcategory and merchant must be at most 500 characters",
+   "Riga {0}: sottocategoria ed esercente devono avere al massimo 500 caratteri"
+  ],
+  [
+   "Line {0}: unknown category {1}",
+   "Riga {0}: categoria sconosciuta {1}"
+  ],
+  [
+   "Line {0}: unknown transaction type in flow_kinds",
+   "Riga {0}: tipo di movimento sconosciuto in flow_kinds"
+  ],
+  [
+   "Line {0}: unknown transaction type in set_flow_kind",
+   "Riga {0}: tipo di movimento sconosciuto in set_flow_kind"
+  ],
+  [
+   "Matches {0} rows without a category · {1}",
+   "Trova {0} righe senza categoria · {1}"
   ],
   [
    "Mean {0}",
@@ -1045,6 +1186,10 @@
   [
    "Review: {0}",
    "Da verificare: {0}"
+  ],
+  [
+   "Rules file replaced: {0} rules",
+   "File delle regole sostituito: {0} regole"
   ],
   [
    "Saved {0} · Oldest open-position price: {1}{2}",
@@ -1171,6 +1316,10 @@
    "l'ultimo punto dello storico differisce dalle posizioni di {0}"
   ],
   [
+   "latest {0}",
+   "ultima {0}"
+  ],
+  [
    "line {0}: {1}",
    "riga {0}: {1}"
   ],
@@ -1239,6 +1388,10 @@
    "{0} entrate cumulate: {1}"
   ],
   [
+   "{0} days",
+   "{0} giorni"
+  ],
+  [
    "{0} day{1} ({2}% of days) {3}",
    "Giorni: {0} ({2}% del totale) {3}"
   ],
@@ -1269,6 +1422,10 @@
   [
    "{0} item{1} watched",
    "Titoli seguiti: {0}"
+  ],
+  [
+   "{0} merchants · {1} rows · {2}",
+   "{0} esercenti · {1} righe · {2}"
   ],
   [
    "{0} more",
@@ -1303,6 +1460,10 @@
    "{0} pagamenti | {1} netti | {2} tasse | {3} lordi"
   ],
   [
+   "{0} rows",
+   "{0} righe"
+  ],
+  [
    "{0} snapshot assets",
    "{0} asset nell'istantanea"
   ],
@@ -1325,6 +1486,10 @@
   [
    "{0} trading days evaluated | period: {1} to {2} | window: {3} | mode: {4} | {5}{6}",
    "{0} giorni di borsa valutati | date: da {1} a {2} | periodo: {3} | modalità: {4} | {5}{6}"
+  ],
+  [
+   "{0} transactions",
+   "{0} movimenti"
   ],
   [
    "{0} up · {1} down · {2} flat{3}",
@@ -1383,6 +1548,10 @@
    "{0}% dei giorni"
   ],
   [
+   "{0}% of spending has no category ({1}): see To categorise.",
+   "Il {0}% delle spese non ha categoria ({1}): vedi Da classificare."
+  ],
+  [
    "{0}, investments {1}",
    "{0}, gli investimenti hanno {1}"
   ],
@@ -1421,6 +1590,10 @@
   [
    "{0}: Sell -€{1}",
    "{0}: Vendita -€{1}"
+  ],
+  [
+   "{0}: latest transaction {1}, {2} days ago. Import a newer statement.",
+   "{0}: ultimo movimento {1}, {2} giorni fa. Importa un estratto conto più recente."
   ],
   [
    "{0}: {1} new movement{2} stored{3}.",
@@ -1559,6 +1732,7 @@
   "research/start",
   "single share",
   "span:last-child",
+  "text/csv",
   "th[data-sort]",
   "trade republic",
   "use strict"

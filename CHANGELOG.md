@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.27.0 — 2026-12-20
+
+- **Rules apply to every transaction, old and new.** The category rules file is applied each time the ledger is read, not only when a statement is imported: editing or removing a rule takes effect at once, without importing anything again, and transactions keep their ids. A row an earlier rule categorised starts again from its type's default, so a removed rule no longer leaves its category behind.
+- **Rules can set the transaction type.** Two optional columns: `flow_kinds` limits a rule to some types (`income|credit`), `set_flow_kind` changes the type of what it matches, e.g. money in from a shop becomes a refund, a deposit paid out becomes spending, a transfer from one of your other wallets becomes a top-up. Money in that a spending rule matches (an airline, a shop) is a refund on its own. `contains` and `exact` ignore repeated spaces.
+- **Fixes:** an outgoing payment filed under Credits (a deposit) was turned into income by the payer policy; the policy now leaves money out, and any type a rule sets, alone. Refunds lowered a subcategory's total the wrong way. Category selects kept working only in English: their values no longer follow the page's language.
+- **To categorise.** Spending without a category, grouped by merchant over all dates, largest first. Pick a category and a subcategory and save: a rule "merchant contains …" goes into the rules file (priorities 500–899) and files the rows at once, and future imports too. The preview shows how many rows the text matches.
+- **Groups.** Name a trip or a period, give it dates, categories to leave out, and a text pattern for what belongs to it on other dates (a deposit paid months before, a grant paid after). Each group shows what was spent, the money that came in, the net and the cost per day, by category, with its transactions; single transactions can be added or removed by hand (Groups button in Recent transactions). The PDF report lists the groups of its window.
+- **Data check.** Accounts whose latest transaction is more than 40 days old, accounts without a balance, a negative cash ledger and the share of spending without a category, at the top of Income & expenses.
+- **Rules from the page.** Category rules shows the rules file: download it as CSV, replace it with an edited one (checked line by line; the previous file is kept among the last 20 backups in `expense-rule-backups/`), or remove a rule. Subcategories already in use are suggested while typing.
+- New category **Associations & donations**; expense categories now show in Italian when the page is.
+
 ## 0.26.0 — 2026-12-01
 
 - **A new PDF report, in three kinds.** The export menu now offers the PDF report, a PDF to share and a PDF tax summary, next to the XLSX with every row. Each follows the selected person, window and broker, and is written in the page's language (English or Italian, with numbers and dates in that language's format).

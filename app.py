@@ -24,7 +24,7 @@ import warnings
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -1719,6 +1719,7 @@ EXPENSE_CATEGORIES = {
     "Health & Personal Care",
     "Entertainment",
     "Education",
+    "Associations & donations",
     # Money the holder puts into the Revolut joint (family) account, less what it pays back.
     "Family account",
     "Cash Withdrawals",
@@ -1733,6 +1734,15 @@ EXPENSE_CATEGORIES = {
 }
 # Categories that decide whether money in is income or a credit (see classify_expense_event).
 INFLOW_CATEGORY_KINDS = {"Income": "income", "Money received": "credit"}
+# A rule may also file rows under the transfer categories the importers use.
+RULE_CATEGORIES = EXPENSE_CATEGORIES | {"Top-ups", "Transfers out"}
+# Categories that are not spending: money in matched to any other category is a refund.
+NON_SPENDING_CATEGORIES = {
+    "Income", "Money received", "Credits", "Refunds", "Top-ups", "Transfers out", "Personal Transfers",
+    "Investments", "Cash Withdrawals", "Family account", "Uncategorized",
+}
+# Confidence classify_expense_event gives a row a rule categorised (see read_ledger_expenses).
+RULE_CONFIDENCE = 0.95
 TR_EXPENSE_TYPES = {"CARD_TRANSACTION", "CARD_TRANSACTION_INTERNATIONAL", "CARD_ORDERING_FEE"}
 SELF_TRANSFER_NAMES = SETTINGS.self_transfer_names
 
@@ -1760,9 +1770,9 @@ def expense_source_label(source: str) -> str:
     return source.replace("_", " ").title()
 
 
-def normalize_expense_category(value: str | None) -> str:
+def normalize_expense_category(value: str | None, allowed: Collection[str] = EXPENSE_CATEGORIES) -> str:
     category = (value or "").strip()
-    return category if category in EXPENSE_CATEGORIES else "Uncategorized"
+    return category if category in allowed else "Uncategorized"
 
 
 def expense_default_category(flow_kind: str) -> str:
@@ -1795,32 +1805,182 @@ def is_self_giroconto_expense(source_category: str, merchant: str, description: 
     return flow_kind in {"personal_transfer", "income"}
 
 
-def read_expense_category_rules(path: Path = EXPENSE_RULES_CSV) -> list[ExpenseRule]:
+EXPENSE_RULE_COLUMNS = (
+    "priority", "enabled", "source", "match_field", "match_type", "pattern",
+    "category", "subcategory", "merchant", "flow_kinds", "set_flow_kind",
+)
+_expense_rules_cache: dict[Path, tuple[tuple[int, int], list[ExpenseRule]]] = {}
+
+
+def parse_expense_category_rules(rows: Iterable[Mapping[str, Any]]) -> list[ExpenseRule]:
+    """Rules from CSV rows; ``flow_kinds`` (``income|credit``) limits a rule, ``set_flow_kind`` retypes a match."""
+
+    rules: list[ExpenseRule] = []
+    for index, row in enumerate(rows, start=1):
+        enabled = str(row.get("enabled") or "1").strip().lower()
+        if enabled in {"0", "false", "no", "off"}:
+            continue
+        try:
+            priority = int(str(row.get("priority") or index).strip())
+        except ValueError:
+            priority = index
+        flow_kinds = tuple(
+            kind for kind in re.split(r"[|,\s]+", str(row.get("flow_kinds") or "").strip().lower()) if kind
+        )
+        set_flow_kind = str(row.get("set_flow_kind") or "").strip().lower()
+        rules.append(
+            ExpenseRule(
+                priority=priority,
+                source=normalize_expense_source(row.get("source") or "all"),
+                match_field=str(row.get("match_field") or "description").strip().lower(),
+                match_type=str(row.get("match_type") or "contains").strip().lower(),
+                pattern=str(row.get("pattern") or "").strip(),
+                category=normalize_expense_category(row.get("category"), RULE_CATEGORIES),
+                subcategory=str(row.get("subcategory") or "").strip(),
+                merchant=str(row.get("merchant") or "").strip(),
+                flow_kinds=flow_kinds,
+                set_flow_kind=set_flow_kind if set_flow_kind in PersonalLedger.SUPPORTED_KINDS else "",
+            )
+        )
+    return sorted(rules, key=lambda item: item.priority)
+
+
+def read_expense_category_rules(path: Path | None = None) -> list[ExpenseRule]:
+    path = path or EXPENSE_RULES_CSV
+    try:
+        stat = path.stat()
+    except OSError:
+        return []
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _expense_rules_cache.get(path)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        rules = parse_expense_category_rules(csv.DictReader(handle))
+    _expense_rules_cache[path] = (stamp, rules)
+    return rules
+
+
+EXPENSE_RULE_FIELDS = ("merchant", "description", "all", "source_category", "flow_kind", "category", "subcategory")
+EXPENSE_RULE_TYPES = ("contains", "exact", "regex")
+# Types a rule may filter on: every type a statement row can have.
+EXPENSE_RULE_FILTER_KINDS = PersonalLedger.SUPPORTED_KINDS | {"transfer_out"}
+EXPENSE_RULES_MAX = 2000
+EXPENSE_RULE_BACKUPS = 20
+# Rules added from the page go after the file's own rules and before its catch-alls (900+).
+ADDED_RULE_PRIORITIES = range(500, 900)
+
+
+def expense_rule_rows(path: Path | None = None) -> list[dict[str, str]]:
+    """The rules file as written, disabled rules included, for the page."""
+
+    path = path or EXPENSE_RULES_CSV
     if not path.exists():
         return []
-    rules: list[ExpenseRule] = []
     with path.open(newline="", encoding="utf-8-sig") as handle:
-        for index, row in enumerate(csv.DictReader(handle), start=1):
-            enabled = (row.get("enabled") or "1").strip().lower()
-            if enabled in {"0", "false", "no", "off"}:
-                continue
+        return [{column: str(row.get(column) or "").strip() for column in EXPENSE_RULE_COLUMNS} for row in csv.DictReader(handle)]
+
+
+def validated_expense_rule_rows(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """Rules checked and normalised for writing; a ValueError names the first bad line."""
+
+    clean: list[dict[str, str]] = []
+    for line, row in enumerate(rows, start=2):
+        item = {column: " ".join(str(row.get(column) or "").split()) for column in EXPENSE_RULE_COLUMNS}
+        item["pattern"] = str(row.get("pattern") or "").strip()
+        if not any(item.values()):
+            continue
+        if not item["pattern"] or len(item["pattern"]) > 500:
+            raise ValueError(f"Line {line}: a rule needs a pattern of at most 500 characters")
+        item["match_field"] = item["match_field"].lower() or "description"
+        if item["match_field"] not in EXPENSE_RULE_FIELDS:
+            raise ValueError(f"Line {line}: match_field must be one of {', '.join(EXPENSE_RULE_FIELDS)}")
+        item["match_type"] = item["match_type"].lower() or "contains"
+        if item["match_type"] not in EXPENSE_RULE_TYPES:
+            raise ValueError(f"Line {line}: match_type must be contains, exact or regex")
+        if item["match_type"] == "regex":
             try:
-                priority = int((row.get("priority") or index).strip())
-            except ValueError:
-                priority = index
-            rules.append(
-                ExpenseRule(
-                    priority=priority,
-                    source=normalize_expense_source(row.get("source") or "all"),
-                    match_field=(row.get("match_field") or "description").strip().lower(),
-                    match_type=(row.get("match_type") or "contains").strip().lower(),
-                    pattern=(row.get("pattern") or "").strip(),
-                    category=normalize_expense_category(row.get("category")),
-                    subcategory=(row.get("subcategory") or "").strip(),
-                    merchant=(row.get("merchant") or "").strip(),
-                )
-            )
-    return sorted(rules, key=lambda item: item.priority)
+                re.compile(item["pattern"])
+            except re.error as error:
+                raise ValueError(f"Line {line}: invalid pattern ({error})") from None
+        if item["category"] not in RULE_CATEGORIES:
+            raise ValueError(f"Line {line}: unknown category {item['category']!r}")
+        if len(item["subcategory"]) > 500 or len(item["merchant"]) > 500:
+            raise ValueError(f"Line {line}: subcategory and merchant must be at most 500 characters")
+        kinds = [kind for kind in re.split(r"[|,\s]+", item["flow_kinds"].lower()) if kind]
+        if any(kind not in EXPENSE_RULE_FILTER_KINDS for kind in kinds):
+            raise ValueError(f"Line {line}: unknown transaction type in flow_kinds")
+        item["flow_kinds"] = "|".join(kinds)
+        item["set_flow_kind"] = item["set_flow_kind"].lower()
+        if item["set_flow_kind"] and item["set_flow_kind"] not in PersonalLedger.SUPPORTED_KINDS:
+            raise ValueError(f"Line {line}: unknown transaction type in set_flow_kind")
+        try:
+            item["priority"] = str(int(item["priority"] or (line - 1) * 10))
+        except ValueError:
+            raise ValueError(f"Line {line}: priority must be a whole number") from None
+        item["enabled"] = "0" if item["enabled"].lower() in {"0", "false", "no", "off"} else "1"
+        item["source"] = normalize_expense_source(item["source"] or "all")
+        clean.append(item)
+    if len(clean) > EXPENSE_RULES_MAX:
+        raise ValueError(f"Keep the rules file to at most {EXPENSE_RULES_MAX} rules")
+    return clean
+
+
+def write_expense_rule_rows(rows: list[dict[str, str]], path: Path | None = None) -> None:
+    """Replace the rules file atomically, keeping the previous one among the latest backups."""
+
+    path = path or EXPENSE_RULES_CSV
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backups = path.parent / "expense-rule-backups"
+        backups.mkdir(exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        shutil.copy2(path, backups / f"{path.stem}-{stamp}.csv")
+        for old in sorted(backups.glob(f"{path.stem}-*.csv"))[:-EXPENSE_RULE_BACKUPS]:
+            old.unlink(missing_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, EXPENSE_RULE_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(temporary, path)
+    _expense_rules_cache.pop(path, None)
+
+
+def replace_expense_rules(text: str, path: Path | None = None) -> int:
+    path = path or EXPENSE_RULES_CSV
+    if len(text.encode("utf-8")) > 512 * 1024:
+        raise ValueError("The rules file must be smaller than 512 KB")
+    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+    if not {"pattern", "category"} <= set(reader.fieldnames or []):
+        raise ValueError("The rules file needs at least the columns pattern and category")
+    rows = validated_expense_rule_rows(reader)
+    write_expense_rule_rows(rows, path)
+    return len(rows)
+
+
+def add_expense_rule(body: Mapping[str, Any], path: Path | None = None) -> None:
+    path = path or EXPENSE_RULES_CSV
+    rows = expense_rule_rows(path)
+    used = {int(row["priority"]) for row in rows if row["priority"].lstrip("-").isdigit()}
+    taken = [value for value in used if value in ADDED_RULE_PRIORITIES]
+    # After the last rule added; once the range is full, the first gap.
+    priority = max(taken) + 1 if taken else ADDED_RULE_PRIORITIES.start
+    if priority not in ADDED_RULE_PRIORITIES:
+        priority = next((value for value in ADDED_RULE_PRIORITIES if value not in used), -1)
+    if priority < 0:
+        raise ValueError("No free rule priority left between 500 and 899")
+    rule = {column: str(body.get(column) or "") for column in EXPENSE_RULE_COLUMNS}
+    rule.update(priority=str(priority), enabled="1")
+    write_expense_rule_rows(validated_expense_rule_rows([*rows, rule]), path)
+
+
+def delete_expense_rule(index: Any, pattern: str, path: Path | None = None) -> None:
+    path = path or EXPENSE_RULES_CSV
+    rows = expense_rule_rows(path)
+    if not isinstance(index, int) or not 0 <= index < len(rows) or rows[index]["pattern"] != pattern:
+        raise ValueError("The rules file changed; reload the page and try again")
+    write_expense_rule_rows(validated_expense_rule_rows(rows[:index] + rows[index + 1:]), path)
 
 
 def expense_match_text(event: dict[str, Any], field: str) -> str:
@@ -1843,41 +2003,82 @@ def expense_match_text(event: dict[str, Any], field: str) -> str:
 def expense_rule_matches(event: dict[str, Any], rule: ExpenseRule) -> bool:
     if rule.source not in {"", "all", normalize_expense_source(str(event.get("source") or ""))}:
         return False
+    if rule.flow_kinds and str(event.get("flow_kind") or "") not in rule.flow_kinds:
+        return False
     pattern = rule.pattern
     if not pattern:
         return False
     value = expense_match_text(event, rule.match_field)
-    if rule.match_type == "exact":
-        return value.strip().lower() == pattern.strip().lower()
     if rule.match_type == "regex":
         try:
             return re.search(pattern, value, flags=re.IGNORECASE) is not None
         except re.error:
             return False
-    return pattern.lower() in value.lower()
+    # Statements pad names with extra spaces ("GATEWAY  - BDS"): runs of spaces count as one.
+    value, pattern = " ".join(value.casefold().split()), " ".join(pattern.casefold().split())
+    return value == pattern if rule.match_type == "exact" else pattern in value
 
 
 def classify_expense_event(event: dict[str, Any], rules: list[ExpenseRule]) -> dict[str, Any]:
     classified = dict(event)
-    classified["category"] = normalize_expense_category(classified.get("category"))
+    classified["category"] = normalize_expense_category(classified.get("category"), RULE_CATEGORIES)
     classified.setdefault("subcategory", "")
     classified.setdefault("confidence", 0.35)
+    matched: ExpenseRule | None = None
     for rule in rules:
         if not expense_rule_matches(classified, rule):
             continue
+        matched = rule
         classified["category"] = rule.category
         classified["subcategory"] = rule.subcategory
         if rule.merchant:
             classified["merchant"] = rule.merchant
-        classified["confidence"] = 0.95
+        classified["confidence"] = RULE_CONFIDENCE
         break
-    if classified["category"] == "Credits":
+    if matched and matched.set_flow_kind:
+        # An explicit transaction type: the payer policy leaves it alone (PersonalLedger.classify).
+        classified["flow_kind"] = matched.set_flow_kind
+        classified["flow_kind_ruled"] = True
+    elif classified["category"] == "Credits":
         classified["flow_kind"] = "credit"
+    elif (
+        matched
+        and classified["flow_kind"] in {"income", "credit"}
+        and classified["category"] not in NON_SPENDING_CATEGORIES
+    ):
+        # Money back from a merchant a spending rule matches (a shop, an airline) is a refund.
+        classified["flow_kind"] = "refund"
     elif classified["flow_kind"] in {"income", "credit"} and classified["category"] in INFLOW_CATEGORY_KINDS:
         # Money in that a rule files under Income is income, under Money received a
         # credit: how a rule overrides the payer-based guess (e.g. a person paying for lessons).
         classified["flow_kind"] = INFLOW_CATEGORY_KINDS[classified["category"]]
     return classified
+
+
+# Starting categories of transaction types expense_default_category leaves uncategorised.
+STORED_KIND_CATEGORIES = {"top_up": "Top-ups", "transfer_out": "Transfers out"}
+
+
+def reclassify_with_rules(event: dict[str, Any], rules: list[ExpenseRule]) -> dict[str, Any]:
+    """Apply the current category rules to a stored movement.
+
+    Imports categorise rows with the rules of their day. A row a rule categorised then
+    (RULE_CONFIDENCE) starts again from its type's default here, so an edited or removed
+    rule takes effect at once, without importing the statements again, and movement ids
+    stay put. A category an importer chose itself (a top-up, a refund) stays the start.
+    """
+
+    base = dict(event)
+    try:
+        ruled = abs(float(event.get("confidence") or 0) - RULE_CONFIDENCE) < 1e-9
+    except (TypeError, ValueError):
+        ruled = False
+    if ruled:
+        flow_kind = str(event.get("flow_kind") or "spend")
+        base["category"] = STORED_KIND_CATEGORIES.get(flow_kind) or expense_default_category(flow_kind)
+        base["subcategory"] = ""
+        base["confidence"] = 0.35 if flow_kind == "spend" else 0.65
+    return classify_expense_event(base, rules)
 
 
 def make_expense_event(
@@ -9570,6 +9771,14 @@ def report_household(expenses: dict[str, Any], start: date | None) -> dict[str, 
         "by_month": [{"month": month, **values, "net": values["income"] - values["spend"]} for month, values in sorted(by_month.items(), reverse=True)[:12]],
         "categories": report_top(category_rows, "category", 11),
         "coverage": [{"source": row.get("source"), "first": row.get("first_date"), "last": row.get("last_date")} for row in expenses.get("coverage") or [] if row.get("first_date")],
+        # Named groups (a trip, a semester abroad) with transactions in the window, all of their rows counted.
+        "groups": [
+            {"name": group.get("name") or "", "start": group.get("start") or group.get("first_date"), "end": group.get("end") or group.get("last_date"),
+             "spend": float(group.get("spend_eur") or 0), "money_in": float(group.get("income_eur") or 0) + float(group.get("credits_eur") or 0),
+             "net": float(group.get("net_eur") or 0)}
+            for group in expenses.get("groups") or []
+            if group.get("count") and (start is None or str(group.get("last_date") or "") >= start.isoformat())
+        ],
     }
 
 
@@ -10799,6 +11008,7 @@ def read_ledger_expenses(portfolio_id: str = PRIMARY_PORTFOLIO_ID) -> list[dict[
     personal = PersonalLedger(MOVEMENT_DATABASE)
     cash_entries = personal.cash_events(owner)
     cash_span = cash_ledger_span(personal, owner, cash_entries)
+    rules = read_expense_category_rules()
     for row in movements:
         if row.get("event_type") in excluded:
             continue
@@ -10844,6 +11054,8 @@ def read_ledger_expenses(portfolio_id: str = PRIMARY_PORTFOLIO_ID) -> list[dict[
         }
         if metadata.get("account_label"):
             event["account"] = str(metadata["account_label"])
+        event = reclassify_with_rules(event, rules)
+        flow_kind, category = event["flow_kind"], event["category"]
         if flow_kind in {"income", "credit"} and is_cash_deposit(event) and cash_ledger_covers(cash_span, event["date"]):
             # Cash paid in at the bank on a day the cash ledger's balances bracket: the
             # ledger accounts for where that cash came from (an unrecorded inflow shows
@@ -11422,6 +11634,97 @@ def balance_reconciliation(owner: str, expense_events: list[dict[str, Any]] | No
     }
 
 
+def expense_row_key(row: Mapping[str, Any]) -> str | None:
+    """The key a group stores for a transaction (see PersonalLedger.set_group_row)."""
+
+    if row.get("movement_id") is not None:
+        return f"m{row['movement_id']}"
+    if row.get("cash_id"):
+        return f"c{row['cash_id']}"
+    return None
+
+
+GROUP_ROW_KINDS = {"spend", "refund", "income", "credits"}
+
+
+def expense_group_summary(group: Mapping[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """A group's transactions and totals: spending (refunds lower it), money in and the net."""
+
+    pattern = re.compile(group["match"], re.IGNORECASE) if group.get("match") else None
+    start, end = group.get("start") or "", group.get("end") or ""
+    excluded_categories = set(group.get("exclude_categories") or [])
+    included, excluded = set(group.get("include") or []), set(group.get("exclude") or [])
+    members: list[dict[str, Any]] = []
+    for row in rows:
+        key = expense_row_key(row)
+        kind = expense_row_kind(row)
+        if key is None or key in excluded or row.get("internal") or kind not in GROUP_ROW_KINDS:
+            continue
+        day = str(row.get("date") or "")
+        in_range = bool(start or end) and (not start or day >= start) and (not end or day <= end) and (
+            row.get("category") not in excluded_categories)
+        matched = pattern is not None and pattern.search(
+            " ".join(str(row.get(field) or "") for field in ("merchant", "description", "category", "subcategory"))) is not None
+        if key in included or in_range or matched:
+            members.append(row)
+    spend = income = credits = ZERO
+    by_category: dict[str, dict[str, Any]] = {}
+    money_in: dict[str, dict[str, Any]] = {}
+    for row in members:
+        amount = Decimal(str(row.get("amount_eur") or 0))
+        kind = expense_row_kind(row)
+        if kind in {"spend", "refund"}:
+            signed = -amount if kind == "refund" else amount
+            spend += signed
+            bucket = by_category.setdefault(row.get("category") or "Uncategorized", {"category": row.get("category") or "Uncategorized", "amount_eur": ZERO, "count": 0})
+            bucket["amount_eur"] += signed
+            bucket["count"] += 1
+        else:
+            if kind == "income":
+                income += amount
+            else:
+                credits += amount
+            label = row.get("subcategory") or row.get("category") or ""
+            bucket = money_in.setdefault(label, {"label": label, "amount_eur": ZERO, "count": 0})
+            bucket["amount_eur"] += amount
+            bucket["count"] += 1
+    dates = sorted(str(row.get("date")) for row in members)
+    first, last = (start or (dates[0] if dates else "")), (end or (dates[-1] if dates else ""))
+    days = (date.fromisoformat(last) - date.fromisoformat(first)).days + 1 if first and last and first <= last else 0
+    return {
+        **dict(group),
+        "rows": [expense_row_key(row) for row in sorted(members, key=lambda item: str(item.get("date")), reverse=True)],
+        "count": len(members),
+        "first_date": dates[0] if dates else None,
+        "last_date": dates[-1] if dates else None,
+        "days": days,
+        "spend_eur": money(spend),
+        "income_eur": money(income),
+        "credits_eur": money(credits),
+        "net_eur": money(income + credits - spend),
+        "spend_per_day_eur": money(spend / days) if days else None,
+        "by_category": [
+            {**item, "amount_eur": money(item["amount_eur"])}
+            for item in sorted(by_category.values(), key=lambda item: item["amount_eur"], reverse=True)
+        ],
+        "money_in": [
+            {**item, "amount_eur": money(item["amount_eur"])}
+            for item in sorted(money_in.values(), key=lambda item: item["amount_eur"], reverse=True)
+        ],
+    }
+
+
+def expense_subcategories(rows: list[dict[str, Any]], rules: list[dict[str, str]]) -> dict[str, list[str]]:
+    """Subcategories in use per category (rows and rules), so new entries reuse the same names."""
+
+    found: dict[str, set[str]] = {}
+    for item in [*rows, *rules]:
+        category, subcategory = str(item.get("category") or ""), str(item.get("subcategory") or "").strip()
+        if category and subcategory:
+            found.setdefault(category, set()).add(subcategory)
+    return {category: sorted(names, key=str.casefold) for category, names in sorted(found.items())}
+
+
 def personal_expenses_payload(owner: str) -> dict[str, Any]:
     events = read_ledger_expenses(owner)
     reconciliation = balance_reconciliation(owner, events)
@@ -11429,6 +11732,9 @@ def personal_expenses_payload(owner: str) -> dict[str, Any]:
     payload["reconciliation"] = reconciliation
     payload["categories"] = PersonalLedger(MOVEMENT_DATABASE).categories(owner, EXPENSE_CATEGORIES)
     payload["rules"] = PersonalLedger(MOVEMENT_DATABASE).rules(owner)
+    payload["file_rules"] = expense_rule_rows()
+    payload["subcategories"] = expense_subcategories(payload["rows"], payload["file_rules"])
+    payload["groups"] = [expense_group_summary(group, payload["rows"]) for group in PersonalLedger(MOVEMENT_DATABASE).groups(owner)]
     payload["cash_rows"] = [expense_event_payload(row) for row in PersonalLedger(MOVEMENT_DATABASE).cash_events(owner)]
     payload["cash_ledger"] = PersonalLedger(MOVEMENT_DATABASE).cash_balance(owner)
     coverage = {}
@@ -11496,6 +11802,18 @@ def api_personal_expenses():
                 imported = import_cash_csv(owner, str(body.get("csv") or ""), categories)
             elif action == "delete_rule":
                 personal.delete_rule(owner, str(body.get("source") or ""), str(body.get("merchant") or ""), str(body.get("flow_kind") or ""))
+            elif action == "replace_file_rules":
+                imported = {"kind": "rules", "added": replace_expense_rules(str(body.get("csv") or ""))}
+            elif action == "add_file_rule":
+                add_expense_rule(body)
+            elif action == "delete_file_rule":
+                delete_expense_rule(body.get("index"), str(body.get("pattern") or ""))
+            elif action == "save_group":
+                personal.save_group(owner, body, categories)
+            elif action == "delete_group":
+                personal.delete_group(owner, str(body.get("id") or ""))
+            elif action == "group_row":
+                personal.set_group_row(owner, str(body.get("id") or ""), str(body.get("row") or ""), str(body.get("state") or ""))
             else:
                 raise ValueError("Unknown ledger action")
         payload = personal_expenses_payload(owner)

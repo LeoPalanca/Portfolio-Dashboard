@@ -3,7 +3,16 @@
   const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
   let owner, data = {}, onChange, sequence = 0;
   const amount = value => new Intl.NumberFormat(undefined, {style:"currency", currency:"EUR"}).format(value);
-  const options = selected => (data.categories || []).map(category => `<option ${category === selected ? "selected" : ""}>${escape(category)}</option>`).join("");
+  const options = selected => (data.categories || []).map(category => `<option value="${escape(category)}" ${category === selected ? "selected" : ""}>${escape(category)}</option>`).join("");
+  // Subcategories in use per category, offered as suggestions (one datalist per category).
+  const subcategoryList = category => {
+    const index = Object.keys(data.subcategories || {}).indexOf(category);
+    return index < 0 ? "" : `ledger-subcategories-${index}`;
+  };
+  const rowKey = row => row.movement_id !== null && row.movement_id !== undefined ? `m${row.movement_id}` : row.cash_id ? `c${row.cash_id}` : "";
+  // A row as money in (+) or out (−).
+  const signed = row => row.cash_id ? Number(row.native_amount || 0)
+    : ["income", "credit", "refund", "top_up"].includes(row.flow_kind) ? Number(row.amount_eur || 0) : -Number(row.amount_eur || 0);
   function dialog(title, content) {
     node("personal-ledger-title").textContent = title;
     node("personal-ledger-editor").innerHTML = content;
@@ -17,13 +26,220 @@
       <td>${escape(row.date)}</td><td>${escape(row.merchant)}</td><td>${escape(row.category)}</td>
       <td>${amount(row.native_amount)}</td><td><button type="button" data-cash-edit="${escape(row.cash_id)}">Edit</button> <button type="button" data-cash-delete="${escape(row.cash_id)}">Delete</button></td></tr>`).join("") || '<tr><td colspan="5">No manual cash entries yet</td></tr>';
   }
+  function renderAll() {
+    renderCash(); renderDatalists(); renderHealth(); renderQueue(); renderGroups();
+  }
+  function renderDatalists() {
+    const holder = node("ledger-datalists");
+    if (!holder) return;
+    holder.innerHTML = Object.values(data.subcategories || {}).map((names, index) =>
+      `<datalist id="ledger-subcategories-${index}">${names.map(name => `<option value="${escape(name)}"></option>`).join("")}</datalist>`).join("");
+  }
+  // Data check: stale imports, accounts no balance anchors, a negative cash ledger, uncategorised spending.
+  function renderHealth() {
+    const holder = node("ledger-health"), list = node("ledger-health-list");
+    if (!holder || !list) return;
+    const today = new Date();
+    const age = day => Math.floor((today - new Date(`${day}T00:00:00`)) / 86400000);
+    const items = [];
+    for (const source of data.coverage || []) {
+      const days = age(source.last_date);
+      if (source.source === "Cash") {
+        if (days > 90) items.push(["", `Cash ledger: no entries since ${source.last_date}.`]);
+      } else if (days > 40) {
+        items.push(["warning", `${source.source}: latest transaction ${source.last_date}, ${days} days ago. Import a newer statement.`]);
+      }
+    }
+    const unanchored = (data.reconciliation?.accounts || []).filter(account => account.status === "no_balance").map(account => account.account);
+    if (unanchored.length) items.push(["", `Accounts without a balance, so their gaps are not checked: ${unanchored.join(", ")}.`]);
+    const cash = data.cash_ledger || {};
+    if (cash.balance !== null && cash.balance !== undefined && cash.balance < 0) {
+      items.push(["warning", `Cash balance is ${amount(cash.balance)}: more cash spent than recorded in. Record cash withdrawals as cash transfers in, or raise the opening balance.`]);
+    }
+    let spend = 0, uncategorised = 0;
+    for (const row of data.rows || []) {
+      if (row.internal || !["spend", "fee", "refund"].includes(row.flow_kind)) continue;
+      const value = row.flow_kind === "refund" ? -Number(row.amount_eur || 0) : Number(row.amount_eur || 0);
+      spend += value;
+      if (row.category === "Uncategorized") uncategorised += value;
+    }
+    const share = spend > 0 ? uncategorised / spend * 100 : 0;
+    if (share >= 1) items.push([share >= 10 ? "warning" : "", `${share.toFixed(0)}% of spending has no category (${amount(uncategorised)}): see To categorise.`]);
+    list.innerHTML = items.map(([tone, text]) => `<li class="${tone}">${escape(text)}</li>`).join("");
+    holder.hidden = !items.length;
+  }
+  // To categorise: uncategorised spending grouped by the start of its merchant name,
+  // which is also the text the saved rule looks for.
+  let queueLimit = 8;
+  const skippedMerchants = new Set();
+  function merchantKey(raw) {
+    const name = String(raw || "").toLowerCase().replace(/\s+/g, " ").trim().replace(/^(paypal|mgp|sumup|sq|zettle|sp|pp|nya)\s?\*\s?/, "");
+    const words = name.split(" ");
+    while (words.length > 1 && /^[\d.,:\/-]+$/.test(words[0])) words.shift();
+    const kept = [];
+    for (const word of words) {
+      if (/[\d*]/.test(word) || kept.length === 3) break;
+      kept.push(word);
+    }
+    return (kept.join(" ") || name).slice(0, 60);
+  }
+  const uncategorised = row => row.category === "Uncategorized" && !row.cash_id && !row.internal && ["spend", "fee"].includes(row.flow_kind);
+  function queueGroups() {
+    const groups = new Map();
+    for (const row of data.rows || []) {
+      if (!uncategorised(row)) continue;
+      const key = merchantKey(row.merchant);
+      if (skippedMerchants.has(key)) continue;
+      const group = groups.get(key) || {key, name: row.merchant, rows: 0, amount: 0, sources: new Set(), latest: ""};
+      group.rows += 1; group.amount += Number(row.amount_eur || 0); group.sources.add(row.source_label || row.source);
+      if (row.date > group.latest) {group.latest = row.date; group.name = row.merchant;}
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) => b.amount - a.amount);
+  }
+  function queuePreview(pattern) {
+    const squeeze = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const text = squeeze(pattern);
+    const found = text ? (data.rows || []).filter(row => uncategorised(row) && squeeze(row.merchant).includes(text)) : [];
+    return `Matches ${found.length} rows without a category · ${amount(found.reduce((sum, row) => sum + Number(row.amount_eur || 0), 0))}`;
+  }
+  function renderQueue() {
+    const holder = node("expense-queue");
+    if (!holder) return;
+    const groups = queueGroups();
+    const rows = groups.reduce((sum, group) => sum + group.rows, 0);
+    node("expense-queue-summary").textContent = groups.length
+      ? `${groups.length} merchants · ${rows} rows · ${amount(groups.reduce((sum, group) => sum + group.amount, 0))}` : "";
+    const categories = (data.categories || []).filter(name => !["Uncategorized", "Income", "Money received", "Credits"].includes(name));
+    holder.innerHTML = groups.slice(0, queueLimit).map(group => `<form class="queue-item personal-ledger-form">
+      <div class="queue-head personal-ledger-wide"><strong>${escape(group.name)}</strong><span class="subtle">${group.rows} rows</span><span class="subtle">${amount(group.amount)}</span><span class="subtle">${escape([...group.sources].join(", "))}</span><span class="subtle">latest ${escape(group.latest)}</span></div>
+      <label>Category<select name="category" required><option value="">Choose a category</option>${categories.map(name => `<option value="${escape(name)}">${escape(name)}</option>`).join("")}</select></label>
+      <label>Subcategory<input name="subcategory" maxlength="500"></label>
+      <label>Merchant contains<input name="pattern" required maxlength="500" value="${escape(group.key)}"></label>
+      <div class="queue-actions"><span class="subtle" data-queue-preview>${escape(queuePreview(group.key))}</span><button type="submit">Save rule</button><button type="button" data-queue-skip="${escape(group.key)}">Skip</button></div>
+    </form>`).join("") || '<p class="empty-state">Every spending row has a category.</p>';
+    const more = node("expense-queue-more");
+    if (more) more.hidden = groups.length <= queueLimit;
+  }
+  // Groups: a card per group, its breakdown and transactions on demand.
+  const openGroups = new Set();
+  let rowDialogKey = "";
+  const rowsByKey = () => new Map((data.rows || []).map(row => [rowKey(row), row]));
+  function groupRowTable(group, keys, byKey, state, label) {
+    const rows = keys.map(key => byKey.get(key)).filter(Boolean);
+    if (!rows.length) return "";
+    return `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th>Amount EUR</th><th></th></tr></thead><tbody>${rows.map(row => `<tr>
+      <td>${escape(row.date)}</td><td class="ta-l">${escape(row.merchant)}</td><td class="ta-l">${escape(row.category)}${row.subcategory ? ` / ${escape(row.subcategory)}` : ""}</td>
+      <td>${amount(signed(row))}</td><td><button type="button" data-group-row="${escape(group.id)}" data-row-key="${escape(rowKey(row))}" data-row-state="${state}">${label}</button></td></tr>`).join("")}</tbody></table></div>`;
+  }
+  function groupDetail(group, byKey) {
+    const share = value => group.spend_eur ? `${(value / group.spend_eur * 100).toFixed(1)}%` : "-";
+    const removed = groupRowTable(group, group.exclude || [], byKey, "auto", "Put back");
+    return `<div class="group-detail">
+      <div class="group-tables">
+        <table><thead><tr><th>Category</th><th>Rows</th><th>Spent</th><th>Share</th></tr></thead><tbody>${group.by_category.map(item => `<tr><td class="ta-l">${escape(item.category)}</td><td>${item.count}</td><td>${amount(item.amount_eur)}</td><td>${share(item.amount_eur)}</td></tr>`).join("") || '<tr><td colspan="4">No spending</td></tr>'}</tbody></table>
+        <table><thead><tr><th>Money in</th><th>Rows</th><th>Amount EUR</th></tr></thead><tbody>${group.money_in.map(item => `<tr><td class="ta-l">${escape(item.label)}</td><td>${item.count}</td><td>${amount(item.amount_eur)}</td></tr>`).join("") || '<tr><td colspan="3">No money in</td></tr>'}</tbody></table>
+      </div>
+      ${groupRowTable(group, group.rows, byKey, "exclude", "Remove")}
+      ${removed ? `<h4>Removed by hand</h4>${removed}` : ""}
+    </div>`;
+  }
+  function renderGroups() {
+    const holder = node("expense-groups");
+    if (!holder) return;
+    const byKey = rowsByKey();
+    holder.innerHTML = (data.groups || []).map(group => {
+      const open = openGroups.has(group.id);
+      const period = group.start || group.end ? `${group.start || "…"} → ${group.end || "…"}` : "Pattern only";
+      return `<article class="group-card">
+        <div class="group-head">
+          <button type="button" class="group-name" data-group-toggle="${escape(group.id)}" aria-expanded="${open}">${escape(group.name)}</button>
+          <span class="subtle">${escape(period)}</span>${group.days ? `<span class="subtle">${group.days} days</span>` : ""}<span class="subtle">${group.count} transactions</span>
+          <span class="group-actions"><button type="button" data-group-edit="${escape(group.id)}">Edit</button><button type="button" data-group-delete="${escape(group.id)}">Delete</button></span>
+        </div>
+        <div class="expense-summary group-figures">
+          <div class="expense-item"><span>Spent</span><strong class="negative">${amount(group.spend_eur)}</strong></div>
+          <div class="expense-item"><span>Money in</span><strong class="positive">${amount(group.income_eur + group.credits_eur)}</strong></div>
+          <div class="expense-item"><span>Net</span><strong class="${group.net_eur < 0 ? "negative" : "positive"}">${amount(group.net_eur)}</strong></div>
+          ${group.spend_per_day_eur === null ? "" : `<div class="expense-item"><span>Spent per day</span><strong>${amount(group.spend_per_day_eur)}</strong></div>`}
+        </div>
+        ${open ? groupDetail(group, byKey) : ""}
+      </article>`;
+    }).join("") || '<p class="empty-state">No groups yet: create one for a trip or a period away.</p>';
+  }
+  function openRowGroups(key) {
+    const row = rowsByKey().get(key);
+    if (!row) return;
+    rowDialogKey = key;
+    const action = (group, state, label) => `<button type="button" data-group-row="${escape(group.id)}" data-row-key="${escape(key)}" data-row-state="${state}">${label}</button>`;
+    dialog("Groups of this transaction", `<p>${escape(row.merchant)} · ${escape(row.date)} · ${amount(signed(row))}</p>
+      <div class="table-wrap"><table><thead><tr><th>Group</th><th>Contains it</th><th></th></tr></thead><tbody>${(data.groups || []).map(group => {
+        const member = group.rows.includes(key);
+        const manual = group.include.includes(key) || group.exclude.includes(key);
+        return `<tr><td class="ta-l">${escape(group.name)}</td><td>${member ? "Yes" : "No"}${manual ? " (set by hand)" : ""}</td>
+          <td>${member ? action(group, "exclude", "Remove") : action(group, "include", "Add")}${manual ? ` ${action(group, "auto", "Undo")}` : ""}</td></tr>`;
+      }).join("") || '<tr><td colspan="3">No groups yet</td></tr>'}</tbody></table></div>`);
+  }
+  window.openExpenseGroup = (id = "") => {
+    if (!data.categories) return;
+    const group = (data.groups || []).find(item => item.id === id) || {exclude_categories: []};
+    const choices = (data.categories || []).map(name => `<label class="personal-ledger-check"><input type="checkbox" name="exclude" value="${escape(name)}" ${group.exclude_categories.includes(name) ? "checked" : ""}>${escape(name)}</label>`).join("");
+    dialog(id ? "Edit group" : "New group", `<form id="expense-group-form" class="personal-ledger-form">
+      <label class="personal-ledger-wide">Name<input name="name" required maxlength="80" value="${escape(group.name)}"></label>
+      <label>From<input name="start" type="date" value="${escape(group.start)}"></label>
+      <label>To<input name="end" type="date" value="${escape(group.end)}"></label>
+      <label class="personal-ledger-wide">Also include, on any date, transactions whose merchant, description or category matches<input name="match" maxlength="300" value="${escape(group.match)}"></label>
+      <p class="subtle personal-ledger-wide">A regular expression, capitals ignored; separate alternatives with |, for example deposit|grant.</p>
+      <fieldset class="personal-ledger-wide group-exclude"><legend>Leave out these categories within the dates</legend>${choices}</fieldset>
+      <button type="submit">Save group</button></form>`);
+    node("expense-group-form").onsubmit = async event => {
+      event.preventDefault(); const button = event.submitter || event.target.querySelector('[type="submit"]'); button.disabled = true;
+      const form = new FormData(event.target);
+      try {
+        await write({action:"save_group", id, name:form.get("name"), start:form.get("start"), end:form.get("end"), match:form.get("match"), exclude_categories:form.getAll("exclude")});
+        node("personal-ledger-dialog").close();
+      } catch (error) {node("personal-ledger-error").textContent = error.message;}
+      finally {button.disabled = false;}
+    };
+  };
+  function downloadRules() {
+    const columns = ["priority", "enabled", "source", "match_field", "match_type", "pattern", "category", "subcategory", "merchant", "flow_kinds", "set_flow_kind"];
+    const quote = String.fromCharCode(34);
+    const cell = value => [quote, ",", "\n"].some(mark => value.includes(mark)) ? quote + value.split(quote).join(quote + quote) + quote : value;
+    const text = [columns.join(","), ...(data.file_rules || []).map(rule => columns.map(column => cell(String(rule[column] ?? ""))).join(","))].join("\n") + "\n";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], {type: "text/csv"}));
+    link.download = "expense_category_rules.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  document.addEventListener("change", event => {
+    const select = event.target.closest('select[name="category"]');
+    const input = select?.form?.querySelector('input[name="subcategory"]');
+    if (input) input.setAttribute("list", subcategoryList(select.value));
+  });
+  document.addEventListener("input", event => {
+    const input = event.target.closest('.queue-item input[name="pattern"]');
+    if (input) input.form.querySelector("[data-queue-preview]").textContent = queuePreview(input.value);
+  });
+  document.addEventListener("submit", async event => {
+    const form = event.target.closest(".queue-item");
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]'); button.disabled = true;
+    const values = new FormData(form);
+    try {
+      await write({action:"add_file_rule", pattern:values.get("pattern"), match_field:"merchant", match_type:"contains", category:values.get("category"), subcategory:values.get("subcategory")});
+    } catch (error) {node("personal-ledger-status").textContent = error.message;}
+    finally {button.disabled = false;}
+  });
   async function write(payload) {
     const savedOwner = owner;
     const res = await fetch("/api/expenses", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...payload, portfolio_id:savedOwner})});
     const result = await res.json();
     if (!res.ok) throw Error(result.error || "Could not save ledger change");
     if (owner !== savedOwner) return;
-    data = result; onChange(result); renderCash();
+    data = result; onChange(result); renderAll();
     node("personal-ledger-status").textContent = "Saved";
     return result;
   }
@@ -34,6 +250,7 @@
       .filter(([, count]) => count !== undefined).map(([label, count]) => `${count} ${label}`).join(", ");
     const skipped = (report.skipped || []).slice(0, 8).map(item => `line ${item.line}: ${item.reason}`).join("; ");
     const more = (report.skipped || []).length > 8 ? ` (+${report.skipped.length - 8} more)` : "";
+    if (report.kind === "rules") return `Rules file replaced: ${report.added} rules`;
     return `${report.kind === "cash" ? "Cash expenses" : "Balances"} imported: ${counts || "nothing"}${skipped ? ` · skipped ${skipped}${more}` : ""}`;
   }
   document.addEventListener("change", async event => {
@@ -43,7 +260,8 @@
     try {
       input.disabled = true;
       const result = await write({action: input.dataset.ledgerImport, csv: await input.files[0].text()});
-      status.textContent = importSummary(result);
+      if (input.dataset.ledgerImport === "replace_file_rules") window.openCategoryRules();
+      (node(input.dataset.ledgerStatus) || status).textContent = importSummary(result);
     } catch (error) {
       status.textContent = error.message;
     } finally {
@@ -61,7 +279,7 @@
         const result = await res.json();
         if (request !== sequence) return;
         if (!res.ok) throw Error(result.error || "Could not load cash ledger");
-        data = result; callback(result); renderCash();
+        data = result; callback(result); renderAll();
         node("personal-ledger-status").textContent = "";
       } catch (error) {
         if (request === sequence) node("personal-ledger-status").textContent = error.message;
@@ -79,7 +297,7 @@
       <label>Amount EUR<input name="amount" type="number" min="0.01" step="0.01" required value="${escape(row.amount_eur || "")}"></label>
       <label>Merchant / payee<input name="merchant" required maxlength="500" value="${escape(row.merchant)}"></label>
       <label>Category<select name="category">${options(row.category || "Uncategorized")}</select></label>
-      <label>Subcategory<input name="subcategory" maxlength="500" value="${escape(row.subcategory)}"></label>
+      <label>Subcategory<input name="subcategory" maxlength="500" list="${subcategoryList(row.category || "Uncategorized")}" value="${escape(row.subcategory)}"></label>
       <label class="personal-ledger-wide">Description<input name="description" maxlength="500" value="${escape(row.description)}"></label>
       <button type="submit">Save cash entry</button></form>`);
     node("cash-entry-form").onsubmit = async event => {
@@ -123,7 +341,7 @@
       <form id="category-entry-form" class="personal-ledger-form">
       <label class="personal-ledger-wide">Transaction type (explicit correction)<select name="flow_kind">${[["spend","Expense"],["income","Income"],["credit","Refund / credit"],["refund","Refund of an expense"],["personal_transfer","Own-account transfer"],["top_up","Money in from own account"],["investment","Investment"],["cash_withdrawal","Cash withdrawal"],["fee","Bank fee"]].map(([kind,label])=>`<option value="${kind}" ${row.flow_kind===kind?"selected":""}>${label}</option>`).join("")}</select></label>
       <label>Category<select name="category">${options(row.category)}</select></label>
-      <label>Subcategory<input name="subcategory" maxlength="500" value="${escape(row.subcategory)}"></label>
+      <label>Subcategory<input name="subcategory" maxlength="500" list="${subcategoryList(row.category)}" value="${escape(row.subcategory)}"></label>
       <label class="personal-ledger-wide personal-ledger-check"><input name="learn" type="checkbox" checked>Use for the same merchant, source and direction</label>
       <label class="personal-ledger-wide personal-ledger-check"><input name="include_past" type="checkbox" checked>Also apply to matching past transactions (individual overrides stay unchanged)</label>
       <p class="subtle personal-ledger-wide">Changing the category alone never changes direction. A transaction-type correction applies only to this row and disables rule learning for this save.</p>
@@ -147,7 +365,14 @@
     };
   };
   window.openCategoryRules = () => {
-    dialog("Category rules", `<p class="subtle">Rules match exact merchant names after ignoring capitalization and repeated spaces, within the same source and direction. Individual transaction overrides take priority. Removing a rule restores imported categories except individual overrides.</p>
+    const fileRules = data.file_rules || [];
+    dialog("Category rules", `<h3>Rules file</h3>
+      <p class="subtle">Each transaction takes the category, subcategory and, when a rule sets one, the type of the first rule it matches, in priority order. Rules apply to past and future imports alike. Rules saved from To categorise get priorities from 500 to 899.</p>
+      <div class="personal-ledger-toolbar"><button type="button" data-file-rule-download>Download CSV</button>
+        <label class="ledger-import">Replace rules file <span class="subtle">CSV with the downloaded columns</span><input type="file" accept=".csv,text/csv" data-ledger-import="replace_file_rules" data-ledger-status="rules-import-status"></label>
+        <span id="rules-import-status" class="subtle" role="status"></span></div>
+      <div class="table-wrap"><table><thead><tr><th>Priority</th><th>Matches</th><th>Category</th><th>Transaction type</th><th></th></tr></thead><tbody>${fileRules.map((rule, index) => `<tr${rule.enabled === "0" ? ' class="rule-off"' : ""}><td>${escape(rule.priority)}</td><td class="ta-l">${escape(rule.match_field)} ${escape(rule.match_type)} <code>${escape(rule.pattern)}</code>${rule.source && rule.source !== "all" ? ` · ${escape(rule.source)}` : ""}</td><td class="ta-l">${escape(rule.category)}${rule.subcategory ? ` / ${escape(rule.subcategory)}` : ""}</td><td>${rule.flow_kinds ? escape(rule.flow_kinds) : "Any"}${rule.set_flow_kind ? ` → ${escape(rule.set_flow_kind)}` : ""}</td><td><button type="button" data-file-rule-delete="${index}">Remove</button></td></tr>`).join("") || '<tr><td colspan="5">No rules file yet</td></tr>'}</tbody></table></div>
+      <h3>Learned rules</h3><p class="subtle">Rules match exact merchant names after ignoring capitalization and repeated spaces, within the same source and direction. Individual transaction overrides take priority. Removing a rule restores imported categories except individual overrides.</p>
       <div class="table-wrap"><table><thead><tr><th>Source / direction</th><th>Merchant</th><th>Category</th><th>Scope</th><th></th></tr></thead><tbody>${(data.rules || []).map((rule, index) => `<tr><td>${escape(rule.source)} / ${escape(rule.flow_kind)}</td><td>${escape(rule.merchant)}</td><td>${escape(rule.category)}${rule.subcategory ? ` / ${escape(rule.subcategory)}` : ""}</td><td>${rule.after_id ? "Future imports" : "Past and future"}</td><td><button type="button" data-rule-delete="${index}">Remove</button></td></tr>`).join("") || '<tr><td colspan="5">No learned rules yet</td></tr>'}</tbody></table></div>`);
   };
   document.addEventListener("click", async event => {
@@ -156,12 +381,34 @@
     if (button.dataset.categoryEdit) return openCategory(Number(button.dataset.categoryEdit));
     if (button.dataset.cashEdit) return window.openCashEntry(button.dataset.cashEdit);
     if (button.dataset.balanceAccount) return openAccountBalance(button.dataset.balanceAccount, button.dataset.balanceEdit || "", button.dataset.balanceAmount || "", button.dataset.balanceDate || "");
+    if (button.dataset.groupToggle) {
+      const id = button.dataset.groupToggle;
+      if (openGroups.has(id)) openGroups.delete(id); else openGroups.add(id);
+      return renderGroups();
+    }
+    if (button.dataset.groupEdit) return window.openExpenseGroup(button.dataset.groupEdit);
+    if (button.dataset.groupPick) return openRowGroups(button.dataset.groupPick);
+    if (button.dataset.queueSkip !== undefined) {skippedMerchants.add(button.dataset.queueSkip); return renderQueue();}
+    if (button.id === "expense-queue-more") {queueLimit += 8; return renderQueue();}
+    if (button.dataset.fileRuleDownload !== undefined) return downloadRules();
     try {
       if (button.dataset.balanceDelete && confirm("Remove this balance?")) {
         button.disabled = true; await write({action:"delete_balance", id:button.dataset.balanceDelete});
       }
       if (button.dataset.cashDelete && confirm("Delete this manual cash entry?")) {
         button.disabled = true; await write({action:"delete_cash", id:button.dataset.cashDelete});
+      }
+      if (button.dataset.groupDelete && confirm("Delete this group? Its transactions stay as they are.")) {
+        button.disabled = true; await write({action:"delete_group", id:button.dataset.groupDelete});
+      }
+      if (button.dataset.groupRow) {
+        button.disabled = true;
+        await write({action:"group_row", id:button.dataset.groupRow, row:button.dataset.rowKey, state:button.dataset.rowState});
+        if (node("personal-ledger-dialog").open && rowDialogKey === button.dataset.rowKey) openRowGroups(rowDialogKey);
+      }
+      if (button.dataset.fileRuleDelete !== undefined && confirm("Remove this rule from the rules file?")) {
+        button.disabled = true; const index = Number(button.dataset.fileRuleDelete);
+        await write({action:"delete_file_rule", index, pattern:(data.file_rules || [])[index]?.pattern || ""}); window.openCategoryRules();
       }
       if (button.dataset.ruleDelete !== undefined && confirm("Remove this category rule?")) {
         button.disabled = true; const rule = data.rules[Number(button.dataset.ruleDelete)];

@@ -285,6 +285,10 @@ TEXT: dict[str, tuple[str, str]] = {
     "household.by_month": ("The last 12 months", "Gli ultimi 12 mesi"),
     "household.categories": ("Expenses by category", "Uscite per categoria"),
     "household.coverage": ("Accounts: {0}.", "Conti: {0}."),
+    "household.groups": ("Groups", "Gruppi"),
+    "col.group": ("Group", "Gruppo"),
+    "col.period": ("Period", "Periodo"),
+    "col.money_in": ("Money in €", "Entrate €"),
     "col.month": ("Month", "Mese"),
     "col.income": ("Income €", "Entrate €"),
     "col.spend": ("Expenses €", "Uscite €"),
@@ -400,6 +404,8 @@ DATA_LABELS_IT: dict[str, str] = {
     "Family account": "Conto famiglia", "Investments": "Investimenti", "Refunds": "Rimborsi", "Income": "Entrate",
     "Credits": "Accrediti", "Personal Transfers": "Trasferimenti personali", "Gifts & Donations": "Regali e donazioni",
     "Insurance": "Assicurazioni", "Taxes": "Imposte", "Top-ups": "Ricariche",
+    "Associations & donations": "Associazioni e donazioni", "Money received": "Soldi ricevuti",
+    "Cash Withdrawals": "Prelievi", "Transfers out": "Bonifici in uscita",
 }
 
 
@@ -1105,6 +1111,16 @@ def household_story(words: Words, household: dict[str, Any]) -> list[Flowable]:
     if household.get("categories"):
         right = [*subheading(words("household.categories")), bar_table(words, household["categories"], column, NEGATIVE)]
     story.append(side_by_side(left, right))
+    groups = household.get("groups") or []
+    if groups:
+        story += [*subheading(words("household.groups")), data_table(
+            [words("col.group"), words("col.period"), words("col.spend"), words("col.money_in"), words("col.balance")],
+            [[asset_cell(row["name"]),
+              f"{words.day(row['start'])} - {words.day(row['end'])}" if row.get("start") and row.get("end") else "",
+              words.number(row["spend"], 0), words.number(row["money_in"], 0),
+              (words.number(row["net"], 0, sign=True), tone(row["net"]))] for row in groups],
+            [WIDTH - 330, 150, 60, 60, 60], "LLRRR",
+        )]
     coverage = household.get("coverage") or []
     if coverage:
         accounts = ", ".join(f"{row['source']} {words.day(row['first'])} - {words.day(row['last'])}" for row in coverage)
