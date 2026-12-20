@@ -367,12 +367,28 @@ dashboard reads them.
 Rules are evaluated by ascending priority; the first enabled match wins:
 
 ```text
-priority,enabled,source,match_field,match_type,pattern,category,subcategory,merchant
+priority,enabled,source,match_field,match_type,pattern,category,subcategory,merchant,flow_kinds,set_flow_kind
 ```
 
 `source` can name one importer or `all`. Match types are `contains`, `exact`, and
-`regex`. Copy `data/expense_category_rules.example.csv` into the external `data_dir`
-and customize it.
+`regex` (`contains` and `exact` ignore case and repeated spaces). The two last
+columns are optional: `flow_kinds` limits a rule to some transaction types
+(`income|credit`), and `set_flow_kind` gives what it matches another type, such as
+`refund` for money back from a shop or `top_up` for money from a wallet of yours that
+is not imported. Money in that a spending rule matches is a refund even without it.
+Copy `data/expense_category_rules.example.csv` into the external `data_dir` and
+customize it, or manage it from the page: Category rules downloads it, replaces it
+with an edited CSV (checked line by line, the previous file kept in
+`expense-rule-backups/`) and removes single rules, and To categorise adds a
+"merchant contains" rule for spending that has no category yet.
+
+Rules are applied whenever the ledger is read, so a change reaches every imported
+transaction at once, without importing statements again.
+
+Groups collect the transactions of a trip or a period: the transactions of a date
+range, minus the categories left out, plus whatever a text pattern matches on any
+date; single transactions can be added or removed by hand. A group shows spending,
+money in, the net and spending per day, by category.
 
 A merchant's refund lowers spending; cashback and rewards are credits (money
 received, not income). Transfers, investments, credits, withdrawals, fees, and

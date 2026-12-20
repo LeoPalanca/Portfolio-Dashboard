@@ -60,3 +60,7 @@ class ExpenseRule:
     category: str
     subcategory: str
     merchant: str
+    # Transaction types the rule applies to (empty: any), e.g. ("income", "credit").
+    flow_kinds: tuple[str, ...] = ()
+    # Transaction type a match sets (empty: unchanged), e.g. "refund" for money back.
+    set_flow_kind: str = ""

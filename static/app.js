@@ -3159,6 +3159,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       const message = expenses.message || "No classified income or expense rows are available for this window.";
 
       window.currentExpenseRows = expenses.rows || [];
+      window.currentExpenseGroups = expenses.groups || [];
 
       document.getElementById("expenses-summary").textContent = expenses.loading
         ? "Loading transactions…"
@@ -3319,6 +3320,11 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       return row.calculated === "expense" ? "Calculated expenses" : row.calculated === "income" ? "Calculated income" : "Reconciled";
     }
     let expenseRowLimit = 30;
+    // Adds or removes a transaction from the expense groups (static/personal-ledger.js).
+    function groupButton(row) {
+      const key = row.movement_id !== null && row.movement_id !== undefined ? `m${Number(row.movement_id)}` : row.cash_id ? `c${row.cash_id}` : "";
+      return key && (window.currentExpenseGroups || []).length && !row.internal ? ` <button type="button" data-group-pick="${escapeHtml(key)}">Groups</button>` : "";
+    }
     function renderExpenseTransactions() {
       const query = String(document.getElementById("expense-search")?.value || "").toLowerCase();
       const rows = (window.currentExpenseRows || []).filter(row => [row.merchant, row.category, row.description, row.date, row.source_label].join(" ").toLowerCase().includes(query));
@@ -3334,7 +3340,7 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
               <td>${escapeHtml(row.merchant || "")}</td>
               <td style="text-align: left; color: var(--text-muted); max-width: 340px; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(row.description || "")}</td>
               <td class="${signedClass(signedAmount)}">${money(signedAmount)}</td>
-              <td>${row.cash_id ? `<button type="button" data-cash-edit="${escapeHtml(row.cash_id)}">Edit cash</button>` : row.movement_id ? `<button type="button" data-category-edit="${Number(row.movement_id)}">Set category</button>` : ""}</td>
+              <td>${row.cash_id ? `<button type="button" data-cash-edit="${escapeHtml(row.cash_id)}">Edit cash</button>` : row.movement_id ? `<button type="button" data-category-edit="${Number(row.movement_id)}">Set category</button>` : ""}${groupButton(row)}</td>
             </tr>
           `;
         }).join("");
@@ -3363,7 +3369,8 @@ try { includeGiroconti = localStorage.getItem("includeGiroconti") === "1"; } cat
       let totalAmount = 0;
       catRows.forEach(row => {
         const subcat = (row.subcategory || "").trim() || "Unspecified";
-        const amount = Number(row.amount_eur || 0);
+        // Refunds lower their subcategory, as they lower the category total.
+        const amount = Number(row.amount_eur || 0) * (row.flow_kind === "refund" ? -1 : 1);
         subcatMap[subcat] ||= { subcategory: subcat, amount: 0, count: 0 };
         subcatMap[subcat].amount += amount;
         subcatMap[subcat].count += 1;

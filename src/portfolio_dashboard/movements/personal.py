@@ -61,6 +61,15 @@ class PersonalLedger:
                 occurred_on TEXT NOT NULL, balance TEXT NOT NULL,
                 UNIQUE (portfolio_id, account, occurred_on)
             );
+            CREATE TABLE IF NOT EXISTS expense_groups (
+                id TEXT PRIMARY KEY, portfolio_id TEXT NOT NULL, name TEXT NOT NULL,
+                starts_on TEXT NOT NULL, ends_on TEXT NOT NULL, match TEXT NOT NULL,
+                exclude_categories TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS expense_group_rows (
+                group_id TEXT NOT NULL, row_key TEXT NOT NULL, included INTEGER NOT NULL,
+                PRIMARY KEY (group_id, row_key)
+            );
         """)
         columns = {row[1] for row in connection.execute("PRAGMA table_info(expense_overrides)")}
         if "flow_kind" not in columns:
@@ -99,7 +108,14 @@ class PersonalLedger:
                 for row in connection.execute("SELECT * FROM personal_category_rules WHERE portfolio_id = ?", (owner,))
             }
         for event in events:
-            if credit_payers is not None and event["flow_kind"] in {"income", "credit"}:
+            # Money out (a deposit filed under Credits) and a type a rule set are not the policy's.
+            outgoing = str(event.get("native_amount") or "0").lstrip().startswith("-")
+            if (
+                credit_payers is not None
+                and event["flow_kind"] in {"income", "credit"}
+                and not outgoing
+                and not event.get("flow_kind_ruled")
+            ):
                 text = match_key(f"{event.get('merchant', '')} {event.get('description', '')}")
                 transfer = bool(re.search(r"\b(?:bonific\w*|transfer\w*)\b", text))
                 matched = transfer and any(re.search(r"(?<!\w)" + re.escape(match_key(name)) + r"(?!\w)", text)
@@ -170,6 +186,109 @@ class PersonalLedger:
                 "DELETE FROM personal_category_rules WHERE portfolio_id = ? AND source = ? AND merchant = ? AND flow_kind = ?",
                 (owner, source, merchant, flow_kind),
             )
+
+    # A group row key names one transaction: "m<movement id>" or "c<cash entry id>".
+    GROUP_ROW_KEY = re.compile(r"^(?:m\d{1,18}|c[\w-]{1,80})$")
+
+    def groups(self, owner: str) -> list[dict]:
+        """Named groups of transactions (a trip, a semester abroad), newest first.
+
+        A group holds the transactions of its date range, minus the categories it
+        excludes, plus any transaction its pattern matches on any date; ``include``
+        and ``exclude`` list the rows added or removed by hand.
+        """
+
+        with closing(self.connect()) as connection:
+            groups = connection.execute(
+                "SELECT * FROM expense_groups WHERE portfolio_id=? ORDER BY starts_on DESC, name", (owner,)
+            ).fetchall()
+            marks = connection.execute(
+                "SELECT r.group_id, r.row_key, r.included FROM expense_group_rows r "
+                "JOIN expense_groups g ON g.id = r.group_id WHERE g.portfolio_id=? ORDER BY r.row_key",
+                (owner,),
+            ).fetchall()
+        result = []
+        for group in groups:
+            own = [mark for mark in marks if mark["group_id"] == group["id"]]
+            result.append({
+                "id": group["id"],
+                "name": group["name"],
+                "start": group["starts_on"],
+                "end": group["ends_on"],
+                "match": group["match"],
+                "exclude_categories": json.loads(group["exclude_categories"]),
+                "include": [mark["row_key"] for mark in own if mark["included"]],
+                "exclude": [mark["row_key"] for mark in own if not mark["included"]],
+            })
+        return result
+
+    def save_group(self, owner: str, payload: dict, categories: Collection[str]) -> str:
+        name = " ".join(str(payload.get("name") or "").split())
+        if not name or len(name) > 80:
+            raise ValueError("Enter a group name between 1 and 80 characters")
+        days = []
+        for field in ("start", "end"):
+            value = str(payload.get(field) or "").strip()
+            try:
+                days.append(date.fromisoformat(value).isoformat() if value else "")
+            except ValueError:
+                raise ValueError("Enter valid start and end dates") from None
+        start, end = days
+        if start and end and start > end:
+            raise ValueError("The start date must not be after the end date")
+        match = str(payload.get("match") or "").strip()
+        if len(match) > 300:
+            raise ValueError("The pattern must be at most 300 characters")
+        if match:
+            try:
+                re.compile(match)
+            except re.error as error:
+                raise ValueError(f"Invalid pattern: {error}") from None
+        if not (start or end or match):
+            raise ValueError("Give the group a date range or a pattern")
+        excluded = payload.get("exclude_categories") or []
+        if not isinstance(excluded, list) or len(excluded) > 100 or any(str(item) not in categories for item in excluded):
+            raise ValueError("Choose valid categories to leave out")
+        identifier = str(payload.get("id") or "")
+        values = (name, start, end, match, json.dumps(sorted({str(item) for item in excluded})))
+        with closing(self.connect()) as connection, connection:
+            if identifier:
+                if not connection.execute(
+                    "UPDATE expense_groups SET name=?, starts_on=?, ends_on=?, match=?, exclude_categories=? "
+                    "WHERE id=? AND portfolio_id=?",
+                    (*values, identifier, owner),
+                ).rowcount:
+                    raise ValueError("Group not found")
+            else:
+                identifier = f"g-{uuid.uuid4().hex[:16]}"
+                connection.execute("INSERT INTO expense_groups VALUES (?, ?, ?, ?, ?, ?, ?)", (identifier, owner, *values))
+        return identifier
+
+    def delete_group(self, owner: str, identifier: str) -> None:
+        with closing(self.connect()) as connection, connection:
+            if not connection.execute(
+                "DELETE FROM expense_groups WHERE id=? AND portfolio_id=?", (identifier, owner)
+            ).rowcount:
+                raise ValueError("Group not found")
+            connection.execute("DELETE FROM expense_group_rows WHERE group_id=?", (identifier,))
+
+    def set_group_row(self, owner: str, identifier: str, row_key: str, state: str) -> None:
+        """Add a transaction to a group by hand ("include"), remove it ("exclude"), or undo either ("auto")."""
+
+        if not self.GROUP_ROW_KEY.match(str(row_key)) or state not in {"include", "exclude", "auto"}:
+            raise ValueError("Choose a transaction and whether it belongs to the group")
+        with closing(self.connect()) as connection, connection:
+            if not connection.execute(
+                "SELECT 1 FROM expense_groups WHERE id=? AND portfolio_id=?", (identifier, owner)
+            ).fetchone():
+                raise ValueError("Group not found")
+            if state == "auto":
+                connection.execute("DELETE FROM expense_group_rows WHERE group_id=? AND row_key=?", (identifier, row_key))
+            else:
+                connection.execute(
+                    "INSERT OR REPLACE INTO expense_group_rows VALUES (?, ?, ?)",
+                    (identifier, row_key, 1 if state == "include" else 0),
+                )
 
     @staticmethod
     def _cash_values(payload: dict, categories: Collection[str]) -> tuple[str, str, str, str, str, str, str]:
