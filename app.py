@@ -11735,6 +11735,8 @@ def personal_expenses_payload(owner: str) -> dict[str, Any]:
     payload["file_rules"] = expense_rule_rows()
     payload["subcategories"] = expense_subcategories(payload["rows"], payload["file_rules"])
     payload["groups"] = [expense_group_summary(group, payload["rows"]) for group in PersonalLedger(MOVEMENT_DATABASE).groups(owner)]
+    payload["budgets"] = PersonalLedger(MOVEMENT_DATABASE).budgets(owner)
+    payload["budget_categories"] = [category for category in payload["categories"] if category not in NON_SPENDING_CATEGORIES]
     payload["cash_rows"] = [expense_event_payload(row) for row in PersonalLedger(MOVEMENT_DATABASE).cash_events(owner)]
     payload["cash_ledger"] = PersonalLedger(MOVEMENT_DATABASE).cash_balance(owner)
     coverage = {}
@@ -11814,6 +11816,9 @@ def api_personal_expenses():
                 personal.delete_group(owner, str(body.get("id") or ""))
             elif action == "group_row":
                 personal.set_group_row(owner, str(body.get("id") or ""), str(body.get("row") or ""), str(body.get("state") or ""))
+            elif action == "save_budget":
+                spending = [category for category in categories if category not in NON_SPENDING_CATEGORIES]
+                personal.set_budget(owner, str(body.get("category") or ""), body.get("amount"), spending)
             else:
                 raise ValueError("Unknown ledger action")
         payload = personal_expenses_payload(owner)

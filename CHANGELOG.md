@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.0 — 2026-12-20
+
+- **Income & expenses in tabs.** The summary and the buttons stay on top; below them one view at a time: Overview (categories, the chart over time, sources, top merchants), Month & budgets, Transactions (recent transactions, income, credits), To review (the data check and To categorise, with the number of open points on the tab), Groups, and Accounts & cash (balance reconciliation and the cash ledger). The page remembers the last tab opened. Nothing was removed.
+- **Month & budgets.** One calendar month at a time, back to the first month in the ledger: spent, a typical month (the median of the twelve months before it), income and income − expenses, then each category with its spending, its typical month and its budget. A bar shows how much of the budget, or of the typical month when there is no budget, has gone; in the current month a marker shows how far the month has run, and a category ahead of it turns amber, one over budget red. Budgets are set per spending category and kept in the ledger. The view covers every imported account and the cash ledger, whatever period the dashboard shows.
+- **Recurring payments.** Merchants that charged about the same amount, about once a month, in at least three of the last six months (subscriptions, rent, phone), with the usual amount, the last charge and the cost per year.
+- **Fix:** the blocks added in 0.27.0 (To categorise, the groups' tables) could grow wider than the section and be cut off on the right.
+- Amounts in the ledger views follow the page's language, with thousands separators.
+
 ## 0.27.0 — 2026-12-20
 
 - **Rules apply to every transaction, old and new.** The category rules file is applied each time the ledger is read, not only when a statement is imported: editing or removing a rule takes effect at once, without importing anything again, and transactions keep their ids. A row an earlier rule categorised starts again from its type's default, so a removed rule no longer leaves its category behind.

@@ -2,7 +2,8 @@
   const node = id => document.getElementById(id);
   const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
   let owner, data = {}, onChange, sequence = 0;
-  const amount = value => new Intl.NumberFormat(undefined, {style:"currency", currency:"EUR"}).format(value);
+  const euro = new Intl.NumberFormat((window.I18N && window.I18N.locale) || undefined, {style:"currency", currency:"EUR", useGrouping:"always"});
+  const amount = value => euro.format(value);
   const options = selected => (data.categories || []).map(category => `<option value="${escape(category)}" ${category === selected ? "selected" : ""}>${escape(category)}</option>`).join("");
   // Subcategories in use per category, offered as suggestions (one datalist per category).
   const subcategoryList = category => {
@@ -27,7 +28,7 @@
       <td>${amount(row.native_amount)}</td><td><button type="button" data-cash-edit="${escape(row.cash_id)}">Edit</button> <button type="button" data-cash-delete="${escape(row.cash_id)}">Delete</button></td></tr>`).join("") || '<tr><td colspan="5">No manual cash entries yet</td></tr>';
   }
   function renderAll() {
-    renderCash(); renderDatalists(); renderHealth(); renderQueue(); renderGroups();
+    renderCash(); renderDatalists(); renderHealth(); renderQueue(); renderGroups(); renderMonth(); renderRecurring();
   }
   function renderDatalists() {
     const holder = node("ledger-datalists");
@@ -67,6 +68,8 @@
     if (share >= 1) items.push([share >= 10 ? "warning" : "", `${share.toFixed(0)}% of spending has no category (${amount(uncategorised)}): see To categorise.`]);
     list.innerHTML = items.map(([tone, text]) => `<li class="${tone}">${escape(text)}</li>`).join("");
     holder.hidden = !items.length;
+    const count = node("expense-review-count");
+    if (count) {count.textContent = String(items.length); count.hidden = !items.length;}
   }
   // To categorise: uncategorised spending grouped by the start of its merchant name,
   // which is also the text the saved rule looks for.
@@ -202,6 +205,161 @@
       finally {button.disabled = false;}
     };
   };
+  // Month view: one calendar month of spending by category against a typical month,
+  // the median of the twelve months before it, and against the budget set for each category.
+  let monthShown = "";
+  const monthOf = day => String(day || "").slice(0, 7);
+  const shiftMonth = (key, step) => {
+    const [year, month] = key.split("-").map(Number);
+    const moved = new Date(year, month - 1 + step, 1);
+    return `${moved.getFullYear()}-${String(moved.getMonth() + 1).padStart(2, "0")}`;
+  };
+  const median = values => {
+    if (!values.length) return 0;
+    const sorted = values.slice().sort((a, b) => a - b), half = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+  };
+  const emptyMonth = () => ({categories: new Map(), spend: 0, income: 0});
+  function monthTotals() {
+    const months = new Map();
+    for (const row of data.rows || []) {
+      const key = monthOf(row.date);
+      if (row.internal || !key) continue;
+      const month = months.get(key) || emptyMonth();
+      if (["spend", "fee", "refund"].includes(row.flow_kind)) {
+        const value = (row.flow_kind === "refund" ? -1 : 1) * Number(row.amount_eur || 0);
+        month.categories.set(row.category, (month.categories.get(row.category) || 0) + value);
+        month.spend += value;
+      } else if (row.flow_kind === "income") {
+        month.income += Number(row.amount_eur || 0);
+      } else continue;
+      months.set(key, month);
+    }
+    return months;
+  }
+  function usedBar(spent, target, kind, pace) {
+    if (!target || target <= 0) return "";
+    const share = spent / target;
+    const tone = share > 1 ? "over" : kind === "budget" && pace !== null && share > pace + 0.1 ? "ahead" : "";
+    const marker = pace === null ? "" : `<i style="left: ${(pace * 100).toFixed(1)}%"></i>`;
+    return `<span class="month-bar ${tone}"><span style="width: ${(Math.max(0, Math.min(share, 1)) * 100).toFixed(1)}%"></span>${marker}</span>`
+      + `<span>${Math.round(share * 100)}%</span> <span class="subtle">${kind === "budget" ? "of budget" : "of typical"}</span>`;
+  }
+  function renderMonth() {
+    const title = node("expense-month-title"), body = node("expense-month-rows");
+    if (!title || !body) return;
+    const months = monthTotals(), today = localToday(), current = monthOf(today);
+    const first = [...months.keys()].sort()[0] || current;
+    if (!monthShown || monthShown > current) monthShown = current;
+    if (monthShown < first) monthShown = first;
+    const [year, month] = monthShown.split("-").map(Number);
+    title.textContent = new Intl.DateTimeFormat((window.I18N && window.I18N.locale) || undefined, {month: "long", year: "numeric"}).format(new Date(year, month - 1, 1));
+    document.querySelector('[data-month-step="-1"]').disabled = monthShown <= first;
+    document.querySelector('[data-month-step="1"]').disabled = monthShown >= current;
+    const shown = months.get(monthShown) || emptyMonth();
+    const history = [];
+    for (let step = 1; step <= 12 && shiftMonth(monthShown, -step) >= first; step++) history.push(months.get(shiftMonth(monthShown, -step)) || emptyMonth());
+    // Fewer than three earlier months say little about a typical one.
+    const typical = category => history.length < 3 ? null : median(history.map(item => category === null ? item.spend : item.categories.get(category) || 0));
+    const days = new Date(year, month, 0).getDate();
+    const pace = monthShown === current ? Number(today.slice(8, 10)) / days : null;
+    node("expense-month-note").textContent = pace === null ? "" : `Day ${Number(today.slice(8, 10))} of ${days}`;
+    const budgets = data.budgets || {}, budgetable = new Set(data.budget_categories || []);
+    const budgetTotal = Object.values(budgets).reduce((sum, value) => sum + value, 0);
+    const typicalTotal = typical(null), net = shown.income - shown.spend;
+    node("expense-month-figures").innerHTML = [
+      ["Spent", amount(shown.spend), "negative"],
+      ["Typical month", typicalTotal === null ? "—" : amount(typicalTotal), ""],
+      ...(budgetTotal ? [["Budgets", amount(budgetTotal), ""]] : []),
+      ["Income", amount(shown.income), "positive"],
+      ["Income − expenses", amount(net), net < 0 ? "negative" : "positive"],
+    ].map(([label, value, tone]) => `<div class="expense-item"><span>${label}</span><strong class="${tone}">${value}</strong></div>`).join("");
+    const categories = new Set([...shown.categories.keys(), ...Object.keys(budgets)]);
+    history.forEach(item => item.categories.forEach((value, category) => {if (value > 0) categories.add(category);}));
+    const lines = [...categories].map(category => ({category, spent: shown.categories.get(category) || 0, typical: typical(category), budget: budgets[category] || 0}))
+      .filter(line => Math.abs(line.spent) >= 0.005 || (line.typical || 0) >= 0.005 || line.budget)
+      .sort((a, b) => b.spent - a.spent || (b.typical || 0) - (a.typical || 0));
+    const cell = value => value === null ? "—" : amount(value);
+    body.innerHTML = lines.length ? `<tr class="month-total"><td class="ta-l">All spending</td><td>${amount(shown.spend)}</td><td>${cell(typicalTotal)}</td><td>${budgetTotal ? amount(budgetTotal) : "—"}</td><td class="month-used">${usedBar(shown.spend, typicalTotal, "typical", pace)}</td><td></td></tr>`
+      + lines.map(line => `<tr><td class="ta-l">${escape(line.category)}</td><td>${amount(line.spent)}</td><td>${cell(line.typical)}</td><td>${line.budget ? amount(line.budget) : "—"}</td>
+        <td class="month-used">${usedBar(line.spent, line.budget || line.typical, line.budget ? "budget" : "typical", pace)}</td>
+        <td>${budgetable.has(line.category) ? `<button type="button" class="budget-edit" data-budget-edit="${escape(line.category)}">${line.budget ? "Edit budget" : "Set budget"}</button>` : ""}</td></tr>`).join("")
+      : '<tr><td colspan="6">No spending recorded in this month</td></tr>';
+  }
+  function openBudget(category) {
+    const current = (data.budgets || {})[category];
+    dialog("Monthly budget", `<form id="expense-budget-form" class="personal-ledger-form">
+      <p class="personal-ledger-wide"><strong>${escape(category)}</strong></p>
+      <label class="personal-ledger-wide">Budget per month (EUR)<input name="amount" type="number" min="0" max="10000000" step="0.01" inputmode="decimal" value="${current ?? ""}"></label>
+      <p class="subtle personal-ledger-wide">Leave it empty or at 0 to remove the budget.</p>
+      <button type="submit">Save budget</button></form>`);
+    node("expense-budget-form").onsubmit = async event => {
+      event.preventDefault(); const button = event.submitter || event.target.querySelector('[type="submit"]'); button.disabled = true;
+      try {
+        await write({action:"save_budget", category, amount:new FormData(event.target).get("amount")});
+        node("personal-ledger-dialog").close();
+      } catch (error) {node("personal-ledger-error").textContent = error.message;}
+      finally {button.disabled = false;}
+    };
+  }
+  // Recurring payments: a merchant that charged about the same amount, about once a month,
+  // in at least three of the six months before this one.
+  function recurringPayments() {
+    const current = monthOf(localToday());
+    const earlier = new Set(Array.from({length: 6}, (_, index) => shiftMonth(current, -index - 1)));
+    const merchants = new Map();
+    for (const row of data.rows || []) {
+      const month = monthOf(row.date);
+      if (row.internal || row.cash_id || row.flow_kind !== "spend" || !(earlier.has(month) || month === current)) continue;
+      const key = merchantKey(row.merchant);
+      if (!key) continue;
+      if (!merchants.has(key)) merchants.set(key, []);
+      merchants.get(key).push(row);
+    }
+    const found = [];
+    for (const charges of merchants.values()) {
+      const months = new Set(charges.map(row => monthOf(row.date)));
+      if ([...months].filter(month => earlier.has(month)).length < 3 || charges.length > months.size * 1.5) continue;
+      const amounts = charges.map(row => Number(row.amount_eur || 0)), usual = median(amounts);
+      if (usual <= 0 || amounts.filter(value => Math.abs(value - usual) <= usual * 0.2 + 0.5).length < amounts.length * 0.75) continue;
+      const last = charges.reduce((latest, row) => row.date > latest.date ? row : latest);
+      found.push({last, usual, months: months.size, yearly: usual * 12});
+    }
+    return found.sort((a, b) => b.yearly - a.yearly);
+  }
+  function renderRecurring() {
+    const holder = node("expense-recurring");
+    if (!holder) return;
+    const items = recurringPayments();
+    const total = items.reduce((sum, item) => sum + item.yearly, 0);
+    node("expense-recurring-summary").textContent = items.length ? `${items.length} payments · ${amount(total)} per year` : "";
+    holder.innerHTML = items.map(item => `<tr><td class="ta-l">${escape(item.last.merchant)}</td><td class="ta-l">${escape(item.last.category)}</td>
+      <td>${amount(item.usual)}</td><td>${item.months}</td><td>${escape(item.last.date)}</td><td>${amount(item.yearly)}</td></tr>`).join("")
+      || '<tr><td colspan="6">No recurring payments in the last six months</td></tr>';
+  }
+  // Tabs of the section; the last one opened is remembered.
+  function showExpenseTab(key, focus = false) {
+    const tabs = [...document.querySelectorAll("[data-expense-tab]")];
+    if (!tabs.some(tab => tab.dataset.expenseTab === key)) key = "overview";
+    for (const tab of tabs) {
+      const active = tab.dataset.expenseTab === key;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      if (active && focus) tab.focus();
+    }
+    document.querySelectorAll("[data-expense-panel]").forEach(panel => {panel.hidden = panel.dataset.expensePanel !== key;});
+    try {localStorage.setItem("expenseTab", key);} catch {/* private mode */}
+  }
+  window.showExpenseTab = showExpenseTab;
+  document.addEventListener("keydown", event => {
+    const tab = event.target.closest?.("[data-expense-tab]");
+    if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const tabs = [...document.querySelectorAll("[data-expense-tab]")], index = tabs.indexOf(tab);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    event.preventDefault();
+    showExpenseTab(tabs[next].dataset.expenseTab, true);
+  });
+  try {showExpenseTab(localStorage.getItem("expenseTab") || "overview");} catch {showExpenseTab("overview");}
   function downloadRules() {
     const columns = ["priority", "enabled", "source", "match_field", "match_type", "pattern", "category", "subcategory", "merchant", "flow_kinds", "set_flow_kind"];
     const quote = String.fromCharCode(34);
@@ -378,6 +536,9 @@
   document.addEventListener("click", async event => {
     const button = event.target.closest("button");
     if (!button) return;
+    if (button.dataset.expenseTab) return showExpenseTab(button.dataset.expenseTab);
+    if (button.dataset.monthStep) {monthShown = shiftMonth(monthShown, Number(button.dataset.monthStep)); return renderMonth();}
+    if (button.dataset.budgetEdit) return openBudget(button.dataset.budgetEdit);
     if (button.dataset.categoryEdit) return openCategory(Number(button.dataset.categoryEdit));
     if (button.dataset.cashEdit) return window.openCashEntry(button.dataset.cashEdit);
     if (button.dataset.balanceAccount) return openAccountBalance(button.dataset.balanceAccount, button.dataset.balanceEdit || "", button.dataset.balanceAmount || "", button.dataset.balanceDate || "");

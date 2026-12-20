@@ -70,6 +70,10 @@ class PersonalLedger:
                 group_id TEXT NOT NULL, row_key TEXT NOT NULL, included INTEGER NOT NULL,
                 PRIMARY KEY (group_id, row_key)
             );
+            CREATE TABLE IF NOT EXISTS expense_budgets (
+                portfolio_id TEXT NOT NULL, category TEXT NOT NULL, monthly_amount TEXT NOT NULL,
+                PRIMARY KEY (portfolio_id, category)
+            );
         """)
         columns = {row[1] for row in connection.execute("PRAGMA table_info(expense_overrides)")}
         if "flow_kind" not in columns:
@@ -288,6 +292,38 @@ class PersonalLedger:
                 connection.execute(
                     "INSERT OR REPLACE INTO expense_group_rows VALUES (?, ?, ?)",
                     (identifier, row_key, 1 if state == "include" else 0),
+                )
+
+    def budgets(self, owner: str) -> dict[str, float]:
+        """Monthly budget in EUR per spending category."""
+
+        with closing(self.connect()) as connection:
+            return {
+                row["category"]: float(row["monthly_amount"])
+                for row in connection.execute(
+                    "SELECT category, monthly_amount FROM expense_budgets WHERE portfolio_id=? ORDER BY category", (owner,)
+                )
+            }
+
+    def set_budget(self, owner: str, category: str, amount: object, categories: Collection[str]) -> None:
+        """Set a category's monthly budget in EUR; an empty or zero amount removes it."""
+
+        if category not in categories:
+            raise ValueError("Choose a spending category")
+        text = str(amount if amount is not None else "").strip()
+        try:
+            value = Decimal(text) if text else Decimal(0)
+        except InvalidOperation:
+            raise ValueError("Enter the monthly budget as a number, such as 250 or 99.50") from None
+        if not value.is_finite() or value < 0 or value > 10_000_000:
+            raise ValueError("Enter a monthly budget between 0 and 10,000,000")
+        with closing(self.connect()) as connection, connection:
+            if value == 0:
+                connection.execute("DELETE FROM expense_budgets WHERE portfolio_id=? AND category=?", (owner, category))
+            else:
+                connection.execute(
+                    "INSERT OR REPLACE INTO expense_budgets VALUES (?, ?, ?)",
+                    (owner, category, str(value.quantize(Decimal("0.01")))),
                 )
 
     @staticmethod

@@ -736,160 +736,206 @@
         <div class="section-body">
           <div class="expense-summary" id="expense-metrics"></div>
           <p class="subtle topup-note" id="expense-topup-note" hidden></p>
-          <div class="ledger-health" id="ledger-health" hidden>
-            <h3>Data check</h3>
-            <ul class="data-status-list" id="ledger-health-list"></ul>
-          </div>
           <div class="personal-ledger-toolbar">
             <button type="button" onclick="openCashEntry()">Add cash income / expense</button>
             <button type="button" onclick="openNewCategory()">Create category</button>
             <button type="button" onclick="openCategoryRules()">Category rules</button>
             <span id="personal-ledger-status" class="subtle" role="status"></span>
           </div>
-          <p class="subtle">Cash entries are separate from bank imports and investment returns. Identified bank withdrawals are transfers, not expenses. Record the withdrawal as a cash transfer in to fund this ledger, then enter cash purchases as expenses. Do not enter bank/card purchases here again.</p>
-          <p class="subtle">Income − expenses covers the imported accounts only. Credits, transfers, investments and money in from your other accounts are shown separately. Figures cover imported, classified transactions in the selected period. Calculated expenses and calculated income are balance gaps: money that left or reached a reconciled account without a recorded movement.</p>
-          <div class="ledger-block" id="expense-queue-wrap">
-            <div class="source-breakdown-head"><h3>To categorise</h3><span class="subtle" id="expense-queue-summary"></span></div>
-            <p class="subtle">Spending without a category, grouped by merchant, over all dates. Saving adds a rule to the rules file: it files these rows and future imports whose merchant contains the same text.</p>
-            <div class="expense-queue" id="expense-queue"></div>
-            <button type="button" id="expense-queue-more" hidden>Show more merchants</button>
-          </div>
-          <div class="ledger-block">
-            <div class="source-breakdown-head"><h3>Groups</h3><button type="button" onclick="openExpenseGroup()">New group</button></div>
-            <p class="subtle">A group collects the transactions of a trip or a period: everything in its dates, minus the categories it leaves out, plus whatever its text pattern matches on any date, such as a deposit paid months before or a grant paid after. Add or remove single transactions with the Groups button in Recent transactions.</p>
-            <div class="expense-groups" id="expense-groups"></div>
+          <div class="expense-tabs" role="tablist" aria-label="Income and expenses views">
+            <button type="button" role="tab" id="expense-tab-overview" data-expense-tab="overview" aria-controls="expense-panel-overview" aria-selected="true">Overview</button>
+            <button type="button" role="tab" id="expense-tab-month" data-expense-tab="month" aria-controls="expense-panel-month" aria-selected="false" tabindex="-1">Month &amp; budgets</button>
+            <button type="button" role="tab" id="expense-tab-transactions" data-expense-tab="transactions" aria-controls="expense-panel-transactions" aria-selected="false" tabindex="-1">Transactions</button>
+            <button type="button" role="tab" id="expense-tab-review" data-expense-tab="review" aria-controls="expense-panel-review" aria-selected="false" tabindex="-1">To review <span class="tab-count" id="expense-review-count" hidden></span></button>
+            <button type="button" role="tab" id="expense-tab-groups" data-expense-tab="groups" aria-controls="expense-panel-groups" aria-selected="false" tabindex="-1">Groups</button>
+            <button type="button" role="tab" id="expense-tab-accounts" data-expense-tab="accounts" aria-controls="expense-panel-accounts" aria-selected="false" tabindex="-1">Accounts &amp; cash</button>
           </div>
           <div id="ledger-datalists"></div>
-          <div class="expense-grid">
-            <div class="table-wrap">
-              <h3>Expense categories</h3>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Category</th>
-                    <th>Rows</th>
-                    <th>Amount EUR</th>
-                    <th>Share</th>
-                  </tr>
-                </thead>
-                <tbody id="expense-categories"></tbody>
-              </table>
-            </div>
-            <div class="expense-chart-card">
-              <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <h3 style="margin: 0;">Income &amp; expenses over time</h3>
-                <div class="periods secondary-selector" id="expense-trend-mode" aria-label="Income and expense trend mode" style="padding: 2px; border-radius: 7px; background: var(--surface-overlay); display: flex;">
-                  <button type="button" id="expense-toggle-monthly" class="active" style="min-height: 22px; padding: 2px 8px; font-size: 11px; font-weight: 500; border-radius: 5px; background: var(--accent); color: white; border: none; cursor: pointer;">Monthly</button>
-                  <button type="button" id="expense-toggle-cumulative" style="min-height: 22px; padding: 2px 8px; font-size: 11px; font-weight: 500; border-radius: 5px; background: transparent; color: var(--text-muted); border: none; cursor: pointer;">Cumulative</button>
+          <div class="expense-panel" role="tabpanel" id="expense-panel-overview" aria-labelledby="expense-tab-overview" data-expense-panel="overview">
+            <p class="subtle">Income − expenses covers the imported accounts only. Credits, transfers, investments and money in from your other accounts are shown separately. Figures cover imported, classified transactions in the selected period. Calculated expenses and calculated income are balance gaps: money that left or reached a reconciled account without a recorded movement.</p>
+            <div class="expense-grid">
+              <div class="table-wrap">
+                <h3>Expense categories</h3>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Category</th>
+                      <th>Rows</th>
+                      <th>Amount EUR</th>
+                      <th>Share</th>
+                    </tr>
+                  </thead>
+                  <tbody id="expense-categories"></tbody>
+                </table>
+              </div>
+              <div class="expense-chart-card">
+                <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                  <h3 style="margin: 0;">Income &amp; expenses over time</h3>
+                  <div class="periods secondary-selector" id="expense-trend-mode" aria-label="Income and expense trend mode" style="padding: 2px; border-radius: 7px; background: var(--surface-overlay); display: flex;">
+                    <button type="button" id="expense-toggle-monthly" class="active" style="min-height: 22px; padding: 2px 8px; font-size: 11px; font-weight: 500; border-radius: 5px; background: var(--accent); color: white; border: none; cursor: pointer;">Monthly</button>
+                    <button type="button" id="expense-toggle-cumulative" style="min-height: 22px; padding: 2px 8px; font-size: 11px; font-weight: 500; border-radius: 5px; background: transparent; color: var(--text-muted); border: none; cursor: pointer;">Cumulative</button>
+                  </div>
                 </div>
+                <div id="expense-trend-legend" style="display: flex; gap: 12px; font-size: 11px; margin-bottom: 8px; align-items: center;"></div>
+                <svg class="expense-chart" id="expense-trend" role="img" aria-label="Income and expenses over time"></svg>
               </div>
-              <div id="expense-trend-legend" style="display: flex; gap: 12px; font-size: 11px; margin-bottom: 8px; align-items: center;"></div>
-              <svg class="expense-chart" id="expense-trend" role="img" aria-label="Income and expenses over time"></svg>
+              <div class="table-wrap">
+                <div class="source-breakdown-head">
+                  <h3>Source Breakdown</h3>
+                  <label class="subtle" title="Transfers between your own accounts. Off: hidden, so totals show money entering and leaving your finances. On: counted on both accounts, so each account's net flow matches its statement."><input type="checkbox" id="giroconti-toggle"> Include giroconti</label>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Source</th>
+                      <th>Rows</th>
+                      <th>Income</th>
+                      <th>Expenses</th>
+                      <th>Credits</th>
+                      <th title="Deposits into the account">Top-ups</th>
+                      <th title="Withdrawals, transfers to others and cash withdrawals">Transfers out</th>
+                      <th title="Securities bought (trade cost)">Invested</th>
+                      <th title="Sale proceeds">Sold</th>
+                      <th title="Net dividends and cash-account interest">Dividends &amp; interest</th>
+                      <th title="Statement money in (income, credits, top-ups) minus money out (expenses, transfers out)">Net flow</th>
+                    </tr>
+                  </thead>
+                  <tbody id="expense-sources"></tbody>
+                </table>
+              </div>
+              <div class="table-wrap">
+                <h3>Top Merchants</h3>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Merchant</th>
+                      <th>Category</th>
+                      <th>Rows</th>
+                      <th>Amount EUR</th>
+                    </tr>
+                  </thead>
+                  <tbody id="expense-merchants"></tbody>
+                </table>
+              </div>
             </div>
-            <div class="table-wrap">
-              <div class="source-breakdown-head">
-                <h3>Source Breakdown</h3>
-                <label class="subtle" title="Transfers between your own accounts. Off: hidden, so totals show money entering and leaving your finances. On: counted on both accounts, so each account's net flow matches its statement."><input type="checkbox" id="giroconti-toggle"> Include giroconti</label>
+          </div>
+          <div class="expense-panel" role="tabpanel" id="expense-panel-month" aria-labelledby="expense-tab-month" data-expense-panel="month" hidden>
+            <div class="ledger-block expense-month" id="expense-month">
+              <div class="month-head">
+                <button type="button" class="month-step" data-month-step="-1" aria-label="Previous month" title="Previous month">‹</button>
+                <h3 id="expense-month-title"></h3>
+                <button type="button" class="month-step" data-month-step="1" aria-label="Next month" title="Next month">›</button>
+                <span class="subtle" id="expense-month-note"></span>
               </div>
+              <p class="subtle">One calendar month of spending against a typical month (the median of the twelve months before it) and against the budgets you set. It covers every imported account and the cash ledger, whatever period the dashboard shows.</p>
+              <div class="expense-summary month-figures" id="expense-month-figures"></div>
+              <div class="ledger-scroll">
+                <table class="month-table">
+                  <thead><tr><th>Category</th><th>Spent</th><th>Typical month</th><th>Budget</th><th class="ta-l">Used</th><th></th></tr></thead>
+                  <tbody id="expense-month-rows"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="ledger-block" id="expense-recurring-wrap">
+              <div class="source-breakdown-head"><h3>Recurring payments</h3><span class="subtle" id="expense-recurring-summary"></span></div>
+              <p class="subtle">Merchants that charged about the same amount in at least three of the last six months, such as subscriptions, rent and phone bills.</p>
+              <div class="ledger-scroll">
+                <table class="recurring-table">
+                  <thead><tr><th>Merchant</th><th>Category</th><th>Usual amount</th><th>Months</th><th>Last charge</th><th>Per year</th></tr></thead>
+                  <tbody id="expense-recurring"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div class="expense-panel" role="tabpanel" id="expense-panel-transactions" aria-labelledby="expense-tab-transactions" data-expense-panel="transactions" hidden>
+            <div class="table-wrap">
+              <h3>Recent transactions</h3>
+              <label class="personal-ledger-search">Find a transaction <input type="search" id="expense-search" placeholder="Merchant, category, description…" oninput="renderExpenseTransactions()"></label>
               <table>
                 <thead>
                   <tr>
+                    <th>Date</th>
                     <th>Source</th>
-                    <th>Rows</th>
-                    <th>Income</th>
-                    <th>Expenses</th>
-                    <th>Credits</th>
-                    <th title="Deposits into the account">Top-ups</th>
-                    <th title="Withdrawals, transfers to others and cash withdrawals">Transfers out</th>
-                    <th title="Securities bought (trade cost)">Invested</th>
-                    <th title="Sale proceeds">Sold</th>
-                    <th title="Net dividends and cash-account interest">Dividends &amp; interest</th>
-                    <th title="Statement money in (income, credits, top-ups) minus money out (expenses, transfers out)">Net flow</th>
+                    <th>Category</th>
+                    <th>Merchant</th>
+                    <th>Description</th>
+                    <th>Amount EUR</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
-                <tbody id="expense-sources"></tbody>
+                <tbody id="expense-rows"></tbody>
+              </table>
+              <button type="button" id="expense-show-more" onclick="showMoreExpenseTransactions()">Show more transactions</button>
+            </div>
+            <div class="table-wrap">
+              <h3>Recent income</h3>
+              <table class="recent-income-table">
+                <thead><tr><th>Date</th><th>Source</th><th>Payer</th><th>Description</th><th>Amount EUR</th></tr></thead>
+                <tbody id="income-rows"></tbody>
               </table>
             </div>
             <div class="table-wrap">
-              <h3>Top Merchants</h3>
+              <h3>Credits</h3>
               <table>
                 <thead>
                   <tr>
+                    <th>Date</th>
+                    <th>Source</th>
+                    <th>Subcategory</th>
                     <th>Merchant</th>
-                    <th>Category</th>
-                    <th>Rows</th>
                     <th>Amount EUR</th>
                   </tr>
                 </thead>
-                <tbody id="expense-merchants"></tbody>
+                <tbody id="expense-credits"></tbody>
               </table>
             </div>
           </div>
-          <div class="table-wrap">
-            <h3>Recent income</h3>
-            <table class="recent-income-table">
-              <thead><tr><th>Date</th><th>Source</th><th>Payer</th><th>Description</th><th>Amount EUR</th></tr></thead>
-              <tbody id="income-rows"></tbody>
-            </table>
-          </div>
-          <div class="table-wrap">
-            <h3>Credits</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Source</th>
-                  <th>Subcategory</th>
-                  <th>Merchant</th>
-                  <th>Amount EUR</th>
-                </tr>
-              </thead>
-              <tbody id="expense-credits"></tbody>
-            </table>
-          </div>
-          <div class="table-wrap">
-            <h3>Recent transactions</h3>
-            <label class="personal-ledger-search">Find a transaction <input type="search" id="expense-search" placeholder="Merchant, category, description…" oninput="renderExpenseTransactions()"></label>
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Source</th>
-                  <th>Category</th>
-                  <th>Merchant</th>
-                  <th>Description</th>
-                  <th>Amount EUR</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="expense-rows"></tbody>
-            </table>
-            <button type="button" id="expense-show-more" onclick="showMoreExpenseTransactions()">Show more transactions</button>
-          </div>
-          <div class="table-wrap">
-            <h3>Balance reconciliation <span class="subtle">(all dates)</span></h3>
-            <p class="subtle">Statement balances and the balances you enter anchor each account. Between two balances, whatever the recorded movements do not explain becomes Calculated expenses or Calculated income (gaps under €1 are ignored), so the account ends at its real balance. A period imported statements do not fully cover shows its missing statements instead and is not calculated.</p>
-            <div class="personal-ledger-toolbar">
-              <label class="ledger-import">Import balances <span class="subtle">CSV: account, date, balance[, currency]</span><input type="file" accept=".csv,text/csv" data-ledger-import="import_balances" data-ledger-status="balance-import-status"></label>
-              <span id="balance-import-status" class="subtle" role="status"></span>
+          <div class="expense-panel" role="tabpanel" id="expense-panel-review" aria-labelledby="expense-tab-review" data-expense-panel="review" hidden>
+            <div class="ledger-health" id="ledger-health" hidden>
+              <h3>Data check</h3>
+              <ul class="data-status-list" id="ledger-health-list"></ul>
             </div>
-            <table>
-              <thead><tr><th>Account</th><th>Status</th><th>Latest balance</th><th>Current balance</th></tr></thead>
-              <tbody id="reconciliation-accounts"></tbody>
-            </table>
-            <table>
-              <thead><tr><th>Account</th><th>Period</th><th>Opening</th><th>Closing</th><th>Recorded movements</th><th>Gap</th><th>Result</th></tr></thead>
-              <tbody id="reconciliation-intervals"></tbody>
-            </table>
-          </div>
-          <div class="table-wrap">
-            <h3>Manual cash ledger <span class="subtle">(all dates)</span></h3>
-            <div class="personal-ledger-toolbar"><strong id="cash-ledger-balance"></strong><button type="button" onclick="openCashOpeningBalance()">Set opening balance</button>
-              <label class="ledger-import">Import cash expenses <span class="subtle">CSV: date, amount, description, category[, subcategory]</span><input type="file" accept=".csv,text/csv" data-ledger-import="import_cash" data-ledger-status="cash-import-status"></label>
-              <span id="cash-import-status" class="subtle" role="status"></span>
+            <div class="ledger-block" id="expense-queue-wrap">
+              <div class="source-breakdown-head"><h3>To categorise</h3><span class="subtle" id="expense-queue-summary"></span></div>
+              <p class="subtle">Spending without a category, grouped by merchant, over all dates. Saving adds a rule to the rules file: it files these rows and future imports whose merchant contains the same text.</p>
+              <div class="expense-queue" id="expense-queue"></div>
+              <button type="button" id="expense-queue-more" hidden>Show more merchants</button>
             </div>
-            <p class="subtle">Opening balance is cash held before the first entry. Current cash includes all recorded cash entries, regardless of the dashboard period, and is not part of investment market value.</p>
-            <table><thead><tr><th>Date</th><th>Merchant / payee</th><th>Category</th><th>Amount EUR</th><th>Actions</th></tr></thead><tbody id="cash-ledger-rows"></tbody></table>
+          </div>
+          <div class="expense-panel" role="tabpanel" id="expense-panel-groups" aria-labelledby="expense-tab-groups" data-expense-panel="groups" hidden>
+            <div class="ledger-block">
+              <div class="source-breakdown-head"><h3>Groups</h3><button type="button" onclick="openExpenseGroup()">New group</button></div>
+              <p class="subtle">A group collects the transactions of a trip or a period: everything in its dates, minus the categories it leaves out, plus whatever its text pattern matches on any date, such as a deposit paid months before or a grant paid after. Add or remove single transactions with the Groups button in Recent transactions.</p>
+              <div class="expense-groups" id="expense-groups"></div>
+            </div>
+          </div>
+          <div class="expense-panel" role="tabpanel" id="expense-panel-accounts" aria-labelledby="expense-tab-accounts" data-expense-panel="accounts" hidden>
+            <p class="subtle">Cash entries are separate from bank imports and investment returns. Identified bank withdrawals are transfers, not expenses. Record the withdrawal as a cash transfer in to fund this ledger, then enter cash purchases as expenses. Do not enter bank/card purchases here again.</p>
+            <div class="table-wrap">
+              <h3>Balance reconciliation <span class="subtle">(all dates)</span></h3>
+              <p class="subtle">Statement balances and the balances you enter anchor each account. Between two balances, whatever the recorded movements do not explain becomes Calculated expenses or Calculated income (gaps under €1 are ignored), so the account ends at its real balance. A period imported statements do not fully cover shows its missing statements instead and is not calculated.</p>
+              <div class="personal-ledger-toolbar">
+                <label class="ledger-import">Import balances <span class="subtle">CSV: account, date, balance[, currency]</span><input type="file" accept=".csv,text/csv" data-ledger-import="import_balances" data-ledger-status="balance-import-status"></label>
+                <span id="balance-import-status" class="subtle" role="status"></span>
+              </div>
+              <table>
+                <thead><tr><th>Account</th><th>Status</th><th>Latest balance</th><th>Current balance</th></tr></thead>
+                <tbody id="reconciliation-accounts"></tbody>
+              </table>
+              <table>
+                <thead><tr><th>Account</th><th>Period</th><th>Opening</th><th>Closing</th><th>Recorded movements</th><th>Gap</th><th>Result</th></tr></thead>
+                <tbody id="reconciliation-intervals"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap">
+              <h3>Manual cash ledger <span class="subtle">(all dates)</span></h3>
+              <div class="personal-ledger-toolbar"><strong id="cash-ledger-balance"></strong><button type="button" onclick="openCashOpeningBalance()">Set opening balance</button>
+                <label class="ledger-import">Import cash expenses <span class="subtle">CSV: date, amount, description, category[, subcategory]</span><input type="file" accept=".csv,text/csv" data-ledger-import="import_cash" data-ledger-status="cash-import-status"></label>
+                <span id="cash-import-status" class="subtle" role="status"></span>
+              </div>
+              <p class="subtle">Opening balance is cash held before the first entry. Current cash includes all recorded cash entries, regardless of the dashboard period, and is not part of investment market value.</p>
+              <table><thead><tr><th>Date</th><th>Merchant / payee</th><th>Category</th><th>Amount EUR</th><th>Actions</th></tr></thead><tbody id="cash-ledger-rows"></tbody></table>
+            </div>
           </div>
         </div>
       </div>
