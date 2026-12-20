@@ -385,6 +385,13 @@ with an edited CSV (checked line by line, the previous file kept in
 Rules are applied whenever the ledger is read, so a change reaches every imported
 transaction at once, without importing statements again.
 
+Income & expenses is split into tabs: Overview, Month & budgets, Transactions, To
+review (data check and To categorise), Groups, and Accounts & cash. Month & budgets
+compares one calendar month, by category, with the median of the twelve months before
+it and with a monthly budget per spending category (kept in the ledger); Recurring
+payments lists merchants that charged about the same amount in at least three of the
+last six months.
+
 Groups collect the transactions of a trip or a period: the transactions of a date
 range, minus the categories left out, plus whatever a text pattern matches on any
 date; single transactions can be added or removed by hand. A group shows spending,

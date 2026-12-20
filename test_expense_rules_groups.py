@@ -1,5 +1,6 @@
 """Category rules applied when reading, the rules file the page edits, and expense groups."""
 
+import re
 import tempfile
 import unittest
 from decimal import Decimal
@@ -224,6 +225,34 @@ class ExpenseGroupTest(unittest.TestCase):
         deposit = next(row for row in result["rows"] if row["merchant"] == "Example Housing deposit")
         self.assertEqual((deposit["category"], deposit["subcategory"]), ("Housing & Utilities", "Deposit"))
         self.assertIn("Line 2", self.post(400, action="replace_file_rules", csv="pattern,category\nx,Nope\n")["error"])
+
+
+    def test_budgets_are_set_changed_and_removed(self):
+        payload = self.post(action="save_budget", category="Groceries", amount="250")
+        self.assertEqual(payload["budgets"], {"Groceries": 250.0})
+        self.assertEqual(self.post(action="save_budget", category="Groceries", amount="99.5")["budgets"], {"Groceries": 99.5})
+        self.assertEqual(self.post(action="save_budget", category="Groceries", amount="")["budgets"], {})
+
+    def test_budgets_need_a_spending_category_and_a_sensible_amount(self):
+        self.assertIn("spending category", self.post(400, action="save_budget", category="Income", amount="10")["error"])
+        self.assertIn("spending category", self.post(400, action="save_budget", category="Nope", amount="10")["error"])
+        for amount in ("abc", "-5", "1e12", "NaN"):
+            self.assertIn("budget", self.post(400, action="save_budget", category="Dining", amount=amount)["error"])
+
+
+
+class ExpenseTabsTest(unittest.TestCase):
+    def test_every_tab_controls_its_own_panel(self):
+        html = (Path(__file__).parent / "templates" / "index.html").read_text(encoding="utf-8")
+        tabs = re.findall(r'data-expense-tab="([a-z]+)" aria-controls="expense-panel-([a-z]+)"', html)
+        panels = re.findall(r'id="expense-panel-([a-z]+)" aria-labelledby="expense-tab-([a-z]+)"', html)
+        self.assertEqual(len(tabs), 6)
+        self.assertTrue(all(key == controlled for key, controlled in tabs))
+        self.assertEqual(sorted(key for key, _ in tabs), sorted(key for key, _ in panels))
+        # Only the first panel is open before the script restores the last tab.
+        self.assertEqual(len(re.findall(r'data-expense-panel="[a-z]+" hidden>', html)), 5)
+        for kept in ("expense-rows", "reconciliation-accounts", "cash-ledger-rows", "expense-queue", "expense-groups", "expense-trend"):
+            self.assertEqual(html.count(f'id="{kept}"'), 1, kept)
 
 
 if __name__ == "__main__":
