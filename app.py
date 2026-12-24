@@ -239,6 +239,7 @@ _UPDATE_TOKEN = secrets.token_urlsafe(32)
 UPDATE_STATE_DIR = SETTINGS.data_path("update")
 PRICE_TTL_SECONDS = 15 * 60
 HISTORY_TTL_SECONDS = 12 * 60 * 60
+CRYPTO_QUOTE_MAX_AGE_DAYS = 3
 NEWS_TTL_SECONDS = 60 * 60
 
 FINECO_DIVIDEND_NET_RATE = Decimal(1) - SETTINGS.fineco_withholding_tax_rate
@@ -4279,6 +4280,12 @@ def read_crypto_wallet_positions(person: str = PRIMARY_PORTFOLIO_ID) -> list[dic
     return positions
 
 
+def live_wallet_positions(priced_positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The wallet's rows after pricing. Only rows read from the wallet file carry a wallet label."""
+
+    return [row for row in priced_positions if "wallet_label" in row]
+
+
 def crypto_wallet_transaction_start_date() -> date:
     path = CRYPTO_WALLET_TRANSACTIONS_CSV
     if not path.exists():
@@ -7092,9 +7099,11 @@ def fetch_crypto_eur_history(asset: str, start: date, end: date, refresh: bool =
     store = get_history_store()
     key = f"crypto-eur:{asset}"
     now = int(time.time())
-    cached = None if refresh else store.get_cached(key, start, end)
+    # Only a recent fetch counts: past days are final, but the series grows by a day every day.
+    cached = None if refresh else store.get_range(key, start, end, now, HISTORY_TTL_SECONDS)
     if cached:
         return cached
+    stale = store.get_cached(key, start, end)
 
     import urllib.parse
     import urllib.request
@@ -7148,6 +7157,8 @@ def fetch_crypto_eur_history(asset: str, start: date, end: date, refresh: bool =
     except Exception as exc:
         payload = {"symbol": f"{asset}-EUR", "status": "history_error", "error": str(exc), "prices": {}, "fetched_at": now}
 
+    if payload["status"] != "priced" and stale:
+        return stale
     return store.merge(key, payload, start, end)
 
 
@@ -7968,6 +7979,11 @@ def compute_position_variations(
             ("1m", months_before(today, 1)),
         ):
             raw_price = get_historical_price_in_eur(prices, fx_prices, target_date, invert, currency) if prices else None
+            if is_crypto_wallet and raw_price is not None:
+                # Crypto trades every day: an older quote means the history stopped, not a quiet market.
+                quoted = previous_price_point(prices, target_date)
+                if quoted is None or (target_date - quoted[1]).days > CRYPTO_QUOTE_MAX_AGE_DAYS:
+                    raw_price = None
             past_price = Decimal(str(raw_price)) if raw_price is not None and raw_price > 0 else None
             traded, paid, received = position_window_flows(trades, target_date, known_splits)
             held_before = quantity - traded
@@ -8083,7 +8099,7 @@ def enrich_positions(
         ):
             value = Decimal(str(snapshot_val))
             pricing_status = "crypto_wallet"
-            price_currency = "EUR"
+            price_currency = "EUR"  # the price below is value over quantity, both in EUR
             fetched_at = None
             price_date = None
 
@@ -8098,7 +8114,6 @@ def enrich_positions(
                             rate_val = Decimal(str(fx["rate"]))
                             value = quantity * price_val * rate_val
                             pricing_status = "priced"
-                            price_currency = price_data.get("currency", "EUR")
                             fetched_at = price_data.get("fetched_at")
                             price_date = price_data.get("price_date")
                 except Exception:
@@ -8742,6 +8757,10 @@ def _build_dashboard_payload(
         proxy_mode=proxy_mode,
     )
     merge_wallet = broker == "all" and bool(wallet_positions)
+    if wallet_positions:
+        # Today's point must hold the wallet at live prices, as the headline does, not at
+        # the value saved the last time the wallets were read.
+        wallet_positions = live_wallet_positions(priced["positions"])
     valuation = (
         crypto_wallet_valuation(wallet_positions)
         if broker == "crypto wallet" and wallet_positions
