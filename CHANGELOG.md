@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.1 — 2026-12-24
+
+- **Fix:** 1-day, 1-week and 1-month moves of wallet coins were measured from the first price history ever cached, which was never fetched again, so all three showed the same wrong figure. The history is now refreshed like that of every other holding. When the exchange cannot be reached and the saved prices are more than three days older than the date compared, no move is shown.
+- **Fix:** the latest point of the value history held the wallet at the value saved when the wallets were last read; it now uses live prices, so it matches the headline value.
+- **Fix:** wallet coin prices are in EUR but were labelled with the currency of the quote (USD).
+
 ## 0.28.0 — 2026-12-20
 
 - **Income & expenses in tabs.** The summary and the buttons stay on top; below them one view at a time: Overview (categories, the chart over time, sources, top merchants), Month & budgets, Transactions (recent transactions, income, credits), To review (the data check and To categorise, with the number of open points on the tab), Groups, and Accounts & cash (balance reconciliation and the cash ledger). The page remembers the last tab opened. Nothing was removed.
